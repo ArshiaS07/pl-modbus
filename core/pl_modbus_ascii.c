@@ -3,7 +3,8 @@
  * @brief ASCII frames: ':', hexadecimal characters, LRC, CR LF (SL 2.5.2).
  *
  * The characters are received into the buffer and converted in place when the frame is complete.
- * Characters outside a frame are ignored, as specified, and are not counted as errors.
+ * Characters outside a frame are ignored, as specified. They may be a frame whose ':' is damaged:
+ * consecutive ones are counted as one error when the next frame starts or the line is silent.
  */
 #include "pl_modbus_channel.h"
 
@@ -65,13 +66,14 @@ static pl_modbus_parse_t ascii_parse(pl_modbus_channel_t *ch, bool silent)
         return PL_MODBUS_PARSE_ERROR;
     }
     if (last == ':' && ch->len > 1u) {
-        /* A new frame starts, the previous one is incomplete. */
+        /* A new frame starts. The previous one is incomplete, or its ':' is missing. */
         ++ch->errors;
         frame[0] = last;
         ch->len = 1u;
     }
     if (frame[0] != ':') {
-        return PL_MODBUS_PARSE_SKIP;
+        ch->len = 1u;
+        return PL_MODBUS_PARSE_INCOMPLETE;
     }
     if (last != '\n') {
         return ch->len < FRAME_MAX ? PL_MODBUS_PARSE_INCOMPLETE : PL_MODBUS_PARSE_ERROR;

@@ -247,10 +247,12 @@ static void test_ascii(void)
     PL_CHECK_EQ(tables.unit_id, PL_MODBUS_BROADCAST);
     /* Broadcast of a read request */
     exchange_ascii(":000300010001FB\r\n", "");
-    /* Bytes between frames are ignored, a colon starts a new frame. */
+    pl_modbus_server_stats(&server, &stats);
+    PL_CHECK_EQ(stats.bus_errors, 0u);
+    /* Characters between frames are ignored and counted once, a colon starts a new frame. */
     exchange_ascii("\r\nxyz:1103:110300010001EA\r\n", ":110302ABCD72\r\n");
     pl_modbus_server_stats(&server, &stats);
-    PL_CHECK_EQ(stats.bus_errors, 1u);
+    PL_CHECK_EQ(stats.bus_errors, 2u);
     /* LRC, lower case, odd number of characters, missing CR */
     exchange_ascii(":110300010001EB\r\n", "");
     exchange_ascii(":110300010001ea\r\n", "");
@@ -266,7 +268,7 @@ static void test_ascii(void)
     exchange_ascii("\r\n", ":1180016E\r\n");
     exchange_ascii(":1107E8\r\n", ":11870167\r\n");
     pl_modbus_server_stats(&server, &stats);
-    PL_CHECK_EQ(stats.bus_errors, 11u);
+    PL_CHECK_EQ(stats.bus_errors, 12u);
 
     pl_modbus_server_stats(&server, &stats);
     PL_CHECK_EQ(stats.bus_messages, 8u);
@@ -293,7 +295,14 @@ static void test_ascii_size(void)
     PL_CHECK_EQ(feed_server(&server, (const uint8_t *)request, sizeof request, 1000u),
                 sizeof request);
     PL_CHECK_EQ(server.channel.errors, 1u);
-    PL_CHECK_EQ(server.channel.len, 0u);
+    /* The characters after the largest frame are outside a frame, counted when the line is silent. */
+    pl_modbus_server_poll(&server, 0u);
+    pl_modbus_server_poll(&server, 999u);
+    PL_CHECK_EQ(server.channel.errors, 1u);
+    pl_modbus_server_poll(&server, 1000u);
+    PL_CHECK_EQ(server.channel.errors, 2u);
+    pl_modbus_server_poll(&server, 5000u);
+    PL_CHECK_EQ(server.channel.errors, 2u);
 }
 
 static void test_tcp_fault(void)

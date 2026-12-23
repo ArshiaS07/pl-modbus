@@ -86,9 +86,6 @@ static void examine(pl_modbus_channel_t *ch, bool silent)
         ++ch->frames;
         ch->state = PL_MODBUS_CHANNEL_FRAME;
         break;
-    case PL_MODBUS_PARSE_SKIP:
-        pl_modbus_channel_receive(ch);
-        break;
     case PL_MODBUS_PARSE_ERROR:
         ++ch->errors;
         pl_modbus_channel_receive(ch);

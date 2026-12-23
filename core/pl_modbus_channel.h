@@ -59,7 +59,6 @@ typedef struct {
 typedef enum {
     PL_MODBUS_PARSE_INCOMPLETE, /**< More bytes are required. */
     PL_MODBUS_PARSE_FRAME,      /**< Valid frame; unit_id, pdu_len and transaction are set. */
-    PL_MODBUS_PARSE_SKIP,       /**< The bytes are not part of a frame. */
     PL_MODBUS_PARSE_ERROR,      /**< Damaged frame. The next byte may start a frame. */
     PL_MODBUS_PARSE_DISCARD,    /**< Damaged frame. The next frame follows a silence. */
     PL_MODBUS_PARSE_FAULT,      /**< The start of the next frame is unknown. */
