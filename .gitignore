@@ -1,0 +1,8 @@
+# Build output, one folder per preset
+/build/
+
+# clangd's index
+/.cache/
+
+# Python bytecode
+__pycache__/
