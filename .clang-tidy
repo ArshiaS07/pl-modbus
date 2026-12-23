@@ -8,13 +8,17 @@
 #       flags every memcpy, memset and fprintf and asks for the C11 Annex K functions
 #       (memcpy_s, fprintf_s); Annex K is optional and glibc, newlib and avr-libc do not
 #       provide it.
+#   bugprone-easily-swappable-parameters
+#       flags every function with the parameters unit, address and count, which are the fields of a
+#       Modbus request in their order.
 Checks: >
   -*,
   bugprone-*,
   cert-*,
   clang-analyzer-*,
   concurrency-*,
-  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -bugprone-easily-swappable-parameters
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*'
 SystemHeaders: false
