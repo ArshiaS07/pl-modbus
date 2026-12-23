@@ -96,7 +96,11 @@ typedef struct {
     size_t                     buffer_size; /**< In bytes: sizeof buffer. */
     /** Time without a received byte that ends an incomplete frame. RTU:
      * pl_modbus_rtu_interframe_delay_us(). ASCII: 1 s (SL 2.5.2.1). TCP: chosen by the application;
-     * leads to a fault. */
+     * leads to a fault.
+     *
+     * An operating system or a USB adapter may deliver the bytes of a frame with pauses of several
+     * 100 ms. The time has to be longer than these pauses, for example 500 ms. Complete frames are
+     * not delayed by it. */
     uint32_t byte_timeout_us;
     /** Silence before a response. RTU: pl_modbus_rtu_interframe_delay_us(). Otherwise 0. */
     uint32_t                      interframe_delay_us;

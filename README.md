@@ -9,8 +9,10 @@ Modbus server and client in C for microcontrollers and PCs.
 - No blocking calls, one buffer for one frame
 - C11 without dynamic memory allocation, headers compatible with C++20
 
-Tested against pymodbus (RTU, ASCII, TCP), libmodbus and mbpoll (RTU, TCP) over
-pseudo terminals and local connections. Not yet tested on a serial line.
+Tested against pymodbus (RTU, ASCII, TCP), libmodbus and mbpoll (RTU, TCP), and
+as server and client on an STM32F407 with `pl-serial`, on a serial line without
+RS-485 transceivers: RTU from 9600 to 921600 baud, ASCII at 19200 and 115200
+baud.
 
 Add the repository as a submodule and link the library:
 
@@ -96,6 +98,8 @@ The client also has `write_single_coil` (05), `write_single_register` (06) and
   application may read the bytes late, for example from the receive buffer of a
   serial port. A silence only ends damaged frames and frames with an unknown
   function code. The pause of 1.5 characters within a frame is not checked.
+- RTU on a PC: a USB adapter may deliver a frame with pauses of several 100 ms.
+  `byte_timeout_us` has to be longer, otherwise the frame is discarded.
 - RTU: after a damaged frame, everything up to the next silence is discarded.
 - A server ignores requests to other servers and their responses.
 - On RS-485, the receiver has to be disabled during transmission. The client
