@@ -240,9 +240,14 @@ static void process(pl_modbus_server_t *server)
         .unit_id = ch->unit_id,
         .broadcast = ch->framing->serial && ch->unit_id == PL_MODBUS_BROADCAST,
     };
-    const pl_modbus_exception_t exception = execute(server, &pdu);
+    pl_modbus_exception_t exception;
 
+    /* Counted before the execution (SL 6.1.2): the application may read the counters in it. */
     ++server->messages;
+    if (pdu.broadcast) {
+        ++server->no_responses;
+    }
+    exception = execute(server, &pdu);
     if (exception != PL_MODBUS_EXCEPTION_NONE) {
         ++server->exceptions;
         pdu.data[0] |= EXCEPTION_FLAG;
@@ -250,7 +255,6 @@ static void process(pl_modbus_server_t *server)
         pdu.len = 2u;
     }
     if (pdu.broadcast) {
-        ++server->no_responses;
         pl_modbus_channel_receive(ch);
     } else {
         pl_modbus_channel_transmit(ch, pdu.len);

@@ -105,7 +105,12 @@ typedef struct {
     void                         *ctx; /**< Passed to the functions of @ref ops. */
 } pl_modbus_server_config_t;
 
-/** @brief Counters since the initialization, modulo 2^32 (SL 6.1). */
+/**
+ * @brief Counters since the initialization, modulo 2^32 (SL 6.1).
+ *
+ * If they are read by a function of pl_modbus_server_ops_t, they include the current request, but
+ * not its exception.
+ */
 typedef struct {
     uint32_t bus_messages; /**< Valid frames, also those for other servers. */
     uint32_t bus_errors;   /**< Discarded frames and fragments. */

@@ -126,6 +126,41 @@ static void test_exceptions(void)
     PL_CHECK_EQ(stats.exceptions, 19u);
 }
 
+static pl_modbus_server_stats_t stats_during_write;
+
+static pl_modbus_exception_t write_and_read_stats(void *ctx, uint8_t unit_id, uint16_t address,
+                                                  uint16_t count, const uint16_t *values)
+{
+    (void)ctx;
+    (void)unit_id;
+    (void)address;
+    (void)count;
+    (void)values;
+    pl_modbus_server_stats(&server, &stats_during_write);
+    return PL_MODBUS_EXCEPTION_SERVER_DEVICE_FAILURE;
+}
+
+/* SL 6.1.2: a request is counted before it is executed, an exception when it occurs. */
+static void test_counters_during_request(void)
+{
+    static const pl_modbus_server_ops_t ops = {.write_multiple_registers = write_and_read_stats};
+    const uint8_t            broadcast[] = {0x00, 0x06, 0x00, 0x01, 0x00, 0x03, 0x99, 0xDA};
+    pl_modbus_server_stats_t stats;
+
+    init(&pl_modbus_rtu, &ops);
+    PL_CHECK_EQ(feed_server(&server, broadcast, sizeof broadcast, sizeof broadcast),
+                sizeof broadcast);
+    pl_modbus_server_poll(&server, 0u);
+    PL_CHECK_EQ(stats_during_write.bus_messages, 1u);
+    PL_CHECK_EQ(stats_during_write.messages, 1u);
+    PL_CHECK_EQ(stats_during_write.no_responses, 1u);
+    PL_CHECK_EQ(stats_during_write.exceptions, 0u);
+    pl_modbus_server_stats(&server, &stats);
+    PL_CHECK_EQ(stats.messages, 1u);
+    PL_CHECK_EQ(stats.no_responses, 1u);
+    PL_CHECK_EQ(stats.exceptions, 1u);
+}
+
 static void test_missing_functions(void)
 {
     init(&pl_modbus_tcp, &(const pl_modbus_server_ops_t){.read_coils = NULL});
@@ -320,6 +355,7 @@ int main(void)
 {
     test_examples();
     test_exceptions();
+    test_counters_during_request();
     test_missing_functions();
     test_unused_bits();
     test_ascii();
