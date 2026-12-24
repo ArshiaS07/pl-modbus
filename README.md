@@ -110,6 +110,10 @@ The client also has `write_single_coil` (05), `write_single_register` (06) and
   The response time has to be longer than the longest delay of a server.
 - Discarded frames are counted, see `stats`.
 
+The design is described in [docs/design.md](docs/design.md), the implemented
+parts of the specifications and the deviations in
+[docs/conformance.md](docs/conformance.md).
+
 ## Building and testing
 
 Requirements: CMake 3.25, Ninja and the toolchain of the selected preset.
