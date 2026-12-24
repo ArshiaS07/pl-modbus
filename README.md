@@ -121,6 +121,7 @@ Dependencies are included as submodules; clone with `--recurse-submodules`.
 | `host-clang` | Clang, AddressSanitizer, UBSan | Build and test |
 | `host-tsan` | GCC, ThreadSanitizer | Build and test |
 | `tidy` | clang-tidy | Static analysis |
+| `interop` | GCC, uv | As `host`, and tests against pymodbus |
 | `cortex-m4` | arm-none-eabi-gcc, STM32F4 | Build |
 | `stm32f407` | arm-none-eabi-gcc, probe-rs | Test on an STM32F407 board |
 | `avr` | avr-gcc, ATmega128A | Build |

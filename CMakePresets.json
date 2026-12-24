@@ -33,6 +33,12 @@
       "cacheVariables": { "PL_MODBUS_SANITIZERS": "thread" }
     },
     {
+      "name": "interop",
+      "displayName": "Host, GCC, AddressSanitizer + UBSan, tests including those against pymodbus",
+      "inherits": "host",
+      "cacheVariables": { "PL_MODBUS_BUILD_INTEROP": "ON" }
+    },
+    {
       "name": "cortex-m4",
       "displayName": "STM32F4 (Cortex-M4F), arm-none-eabi-gcc, build only",
       "inherits": "base",
@@ -68,7 +74,8 @@
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_CLANG_TIDY": "clang-tidy"
+        "CMAKE_C_CLANG_TIDY": "clang-tidy",
+        "PL_MODBUS_BUILD_INTEROP": "ON"
       }
     }
   ],
@@ -76,6 +83,7 @@
     { "name": "host", "configurePreset": "host" },
     { "name": "host-clang", "configurePreset": "host-clang" },
     { "name": "host-tsan", "configurePreset": "host-tsan" },
+    { "name": "interop", "configurePreset": "interop" },
     { "name": "cortex-m4", "configurePreset": "cortex-m4" },
     { "name": "avr", "configurePreset": "avr" },
     { "name": "stm32f407", "configurePreset": "stm32f407" },
@@ -98,6 +106,12 @@
       "name": "host-tsan",
       "inherits": "host",
       "configurePreset": "host-tsan"
+    },
+    {
+      "name": "interop",
+      "inherits": "host",
+      "configurePreset": "interop",
+      "execution": { "noTestsAction": "error", "timeout": 120 }
     },
     {
       "name": "stm32f407",
@@ -135,6 +149,14 @@
         { "type": "configure", "name": "host-tsan" },
         { "type": "build", "name": "host-tsan" },
         { "type": "test", "name": "host-tsan" }
+      ]
+    },
+    {
+      "name": "interop",
+      "steps": [
+        { "type": "configure", "name": "interop" },
+        { "type": "build", "name": "interop" },
+        { "type": "test", "name": "interop" }
       ]
     },
     {

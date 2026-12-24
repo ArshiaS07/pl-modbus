@@ -28,6 +28,7 @@ else()
     set(pl_modbus_tests_default OFF)
 endif()
 option(PL_MODBUS_BUILD_TESTS "Build pl-modbus's tests" ${pl_modbus_tests_default})
+option(PL_MODBUS_BUILD_INTEROP "Add the tests against pymodbus, requires uv, host only" OFF)
 
 if(PL_MODBUS_BUILD_TESTS)
     # Set before pl is added, so that all code is instrumented.
@@ -55,3 +56,6 @@ target_compile_options(pl_modbus_warnings INTERFACE
 include(cmake/targets.cmake)
 
 add_subdirectory(core)
+if(PL_MODBUS_BUILD_TESTS AND PL_MODBUS_BUILD_INTEROP)
+    add_subdirectory(tests)
+endif()
