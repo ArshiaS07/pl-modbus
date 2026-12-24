@@ -105,7 +105,9 @@ typedef struct {
      * All function codes, and sub-functions of 08 and 2B, that the server does not support.
      *
      * @p data contains the *len bytes after the function code, and those of the response when the
-     * function returns, at most PL_MODBUS_DATA_MAX. With RTU, such a request ends with a silence.
+     * function returns, at most PL_MODBUS_DATA_MAX. With RTU, a request ends with a silence if its
+     * size is not known: function codes that are not defined in AP 6, 2B/0D, and 08 with more than 2
+     * bytes of data.
      */
     pl_modbus_exception_t (*custom_function)(void *ctx, uint8_t unit_id, uint8_t function,
                                              uint8_t *data, size_t *len);
