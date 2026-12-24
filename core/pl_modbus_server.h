@@ -42,7 +42,9 @@
  * }
  * @endcode
  *
- * Function codes: 01 to 06, 0F, 10 and 16 (hexadecimal). Others lead to exception 01.
+ * Function codes: 01 to 06, 0F, 10, 16 and 17 (hexadecimal), on a serial line 08 with the
+ * sub-functions of @ref pl_modbus_diagnostic_t, and 2B/0E if the configuration contains objects. All
+ * others are passed to pl_modbus_server_ops_t::custom_function.
  */
 #ifndef PL_MODBUS_SERVER_H
 #define PL_MODBUS_SERVER_H
@@ -87,7 +89,33 @@ typedef struct {
     /** Function codes 06, 10 and 16. */
     pl_modbus_exception_t (*write_multiple_registers)(void *ctx, uint8_t unit_id, uint16_t address,
                                                       uint16_t count, const uint16_t *values);
+    /**
+     * Function code 17. Writes first, then reads. Both blocks have to be valid before anything is
+     * written.
+     *
+     * @p values contains the registers to write when the function is called, and the registers read
+     * when it returns.
+     */
+    pl_modbus_exception_t (*read_write_multiple_registers)(void *ctx, uint8_t unit_id,
+                                                           uint16_t read_address,
+                                                           uint16_t read_count,
+                                                           uint16_t write_address,
+                                                           uint16_t write_count, uint16_t *values);
+    /**
+     * All function codes, and sub-functions of 08 and 2B, that the server does not support.
+     *
+     * @p data contains the *len bytes after the function code, and those of the response when the
+     * function returns, at most PL_MODBUS_DATA_MAX. With RTU, such a request ends with a silence.
+     */
+    pl_modbus_exception_t (*custom_function)(void *ctx, uint8_t unit_id, uint8_t function,
+                                             uint8_t *data, size_t *len);
 } pl_modbus_server_ops_t;
+
+/** @brief Object of the device identification. */
+typedef struct {
+    uint8_t     id;    /**< See @ref pl_modbus_object_id_t. */
+    const char *value; /**< At most PL_MODBUS_OBJECT_LENGTH_MAX characters. */
+} pl_modbus_object_t;
 
 /** @brief Configuration of a server. */
 typedef struct {
@@ -107,10 +135,16 @@ typedef struct {
     uint8_t                       unit_id; /**< Own address, 1 to 247. Not used with TCP. */
     const pl_modbus_server_ops_t *ops;
     void                         *ctx; /**< Passed to the functions of @ref ops. */
+    /** Device identification in ascending order of the identifiers, starting with 00, 01 and 02.
+     * Used while the server is in use. NULL: function code 2B/0E is not supported. */
+    const pl_modbus_object_t *objects;
+    size_t                    object_count;
 } pl_modbus_server_config_t;
 
 /**
  * @brief Counters since the initialization, modulo 2^32 (SL 6.1).
+ *
+ * A client on a serial line can read them, modulo 2^16, and set them to 0 with function code 08.
  *
  * If they are read by a function of pl_modbus_server_ops_t, they include the current request, but
  * not its exception.
@@ -128,6 +162,8 @@ typedef struct {
     pl_modbus_channel_t           channel;
     const pl_modbus_server_ops_t *ops;
     void                         *ctx;
+    const pl_modbus_object_t     *objects;
+    size_t                        object_count;
     uint32_t                      messages;
     uint32_t                      no_responses;
     uint32_t                      exceptions;

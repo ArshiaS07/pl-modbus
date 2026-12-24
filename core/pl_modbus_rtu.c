@@ -11,7 +11,7 @@
  * are a valid frame as well. Therefore, both forms are not tried in parallel: the response is
  * expected after a request to another server, otherwise a request. If the other server does not
  * respond and the client repeats the request, both are distinguished by the CRC. This requires a
- * silence after the repeated request if it is shorter than the response (07, 0B, 0C and 11).
+ * silence after the repeated request if it is shorter than the response (07, 0B, 0C, 11 and 2B).
  */
 #include "pl_byteorder.h"
 #include "pl_crc.h"
@@ -34,6 +34,12 @@ uint32_t pl_modbus_rtu_interframe_delay_us(uint32_t baud)
     return baud > 19200u ? 1750u : (7u * us_per_half_character + baud - 1u) / baud;
 }
 
+static bool crc_valid(const uint8_t *frame, size_t len)
+{
+    return len >= FRAME_MIN && pl_crc_compute(&pl_crc_16_modbus, frame, len - CRC_SIZE) ==
+                                   pl_byteorder_get_u16le(frame + len - CRC_SIZE);
+}
+
 /* Size of a frame according to its content. */
 typedef struct {
     size_t known_at; /* number of received bytes that determine the size */
@@ -54,6 +60,35 @@ static extent_t with_byte_count(const uint8_t *frame, size_t len, size_t count_a
 static extent_t with_size(size_t size)
 {
     return (extent_t){.known_at = FRAME_MIN, .size = size};
+}
+
+/* 08: the data has 2 bytes, except for the echo of longer data, which ends with a silence. */
+static extent_t diagnostics_extent(const uint8_t *frame, size_t len)
+{
+    return with_size(len < 8u || (len == 8u && crc_valid(frame, len)) ? 8u : 0u);
+}
+
+/* 2B/0E: the response contains a list of objects, each with its length. */
+static extent_t identification_extent(const uint8_t *frame, size_t len)
+{
+    extent_t e = {.known_at = 8u};
+
+    for (size_t i = 0; len >= e.known_at && e.known_at <= FRAME_MAX; ++i) {
+        if (i == frame[7]) {
+            e.size = e.known_at + CRC_SIZE;
+            break;
+        }
+        /* The identifier and length of an object, then its value */
+        if (len < e.known_at + 2u) {
+            e.known_at += 2u;
+            break;
+        }
+        e.known_at += 2u + (size_t)frame[e.known_at + 1u];
+    }
+    if (e.known_at > FRAME_MAX) {
+        e.size = e.known_at;
+    }
+    return e;
 }
 
 /* The formats are listed in AP 6. */
@@ -84,6 +119,10 @@ static extent_t request_extent(const uint8_t *frame, size_t len)
         return with_byte_count(frame, len, 10u);
     case 0x18u:
         return with_size(6u);
+    case 0x08u:
+        return diagnostics_extent(frame, len);
+    case 0x2Bu:
+        return with_size(frame[2] == 0x0Eu ? 7u : 0u);
     default:
         return with_size(0u);
     }
@@ -115,6 +154,10 @@ static extent_t response_extent(const uint8_t *frame, size_t len)
         return with_size(5u);
     case 0x16u:
         return with_size(10u);
+    case 0x08u:
+        return diagnostics_extent(frame, len);
+    case 0x2Bu:
+        return frame[2] == 0x0Eu ? identification_extent(frame, len) : with_size(0u);
     default:
         return with_size(0u);
     }
@@ -140,12 +183,6 @@ static extent_t extent(const pl_modbus_channel_t *ch)
     const bool response = !ch->server || is_response_of_other(ch);
 
     return response ? response_extent(ch->frame, ch->len) : request_extent(ch->frame, ch->len);
-}
-
-static bool crc_valid(const uint8_t *frame, size_t len)
-{
-    return len >= FRAME_MIN && pl_crc_compute(&pl_crc_16_modbus, frame, len - CRC_SIZE) ==
-                                   pl_byteorder_get_u16le(frame + len - CRC_SIZE);
 }
 
 /* Stores the request if the response of another server follows. */

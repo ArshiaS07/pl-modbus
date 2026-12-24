@@ -10,8 +10,8 @@
 #include <stdio.h>
 
 #define UNIT       17u
-#define PDU_SIZE   16u
-#define FRAME_SIZE 40u
+#define PDU_SIZE   64u
+#define FRAME_SIZE 128u
 
 static const uint8_t text[] = {
 #include "exchanges.inc"
@@ -21,6 +21,8 @@ static uint16_t           buffer[PL_MODBUS_ASCII_BUFFER_WORDS];
 static pl_modbus_server_t server;
 static pl_modbus_client_t client;
 static tables_t           tables;
+static char               object_texts[3][32];
+static pl_modbus_object_t objects[3];
 
 typedef struct {
     uint8_t data[FRAME_SIZE];
@@ -61,6 +63,20 @@ static void set_table(reader_t *r)
     }
 }
 
+static void set_object(reader_t *r)
+{
+    uint8_t id = 0u;
+
+    PL_CHECK_EQ(next_bytes(r, &id, 1u), 1u);
+    PL_CHECK(id < 3u);
+    id %= 3u;
+
+    const size_t len = next_bytes(r, (uint8_t *)object_texts[id], sizeof object_texts[id] - 1u);
+
+    object_texts[id][len] = '\0';
+    objects[id] = (pl_modbus_object_t){.id = id, .value = object_texts[id]};
+}
+
 static void next_frame(reader_t *r, const pl_modbus_framing_t *framing, bytes_t *frame)
 {
     if (framing != &pl_modbus_ascii) {
@@ -85,6 +101,8 @@ static void check_server(const pl_modbus_framing_t *framing)
                                        .unit_id = UNIT,
                                        .ops = &table_ops,
                                        .ctx = &tables,
+                                       .objects = objects[2].value != NULL ? objects : NULL,
+                                       .object_count = 3u,
                                    });
     PL_CHECK_EQ(feed_server(&server, request.data, request.len, FRAME_SIZE), request.len);
     pl_modbus_server_poll(&server, 0u);
@@ -93,7 +111,7 @@ static void check_server(const pl_modbus_framing_t *framing)
 }
 
 /* Calls the function of the client for the request. */
-static bool start(uint8_t *bits, uint16_t *values)
+static bool start(uint8_t *bits, uint16_t *values, char *object)
 {
     const uint8_t *pdu = request_pdu.data;
     const uint16_t address = pl_byteorder_get_u16be(pdu + 1u);
@@ -121,6 +139,18 @@ static bool start(uint8_t *bits, uint16_t *values)
     case 0x16u:
         return pl_modbus_client_mask_write_register(&client, UNIT, address, field,
                                                     pl_byteorder_get_u16be(pdu + 5u));
+    case 0x08u:
+        return pl_modbus_client_diagnostics(&client, UNIT, address, field, values);
+    case 0x17u:
+        for (size_t i = 0; i < 3u; ++i) {
+            values[i] = pl_byteorder_get_u16be(pdu + 10u + 2u * i);
+        }
+        return pl_modbus_client_read_write_multiple_registers(
+            &client, UNIT, address, field, values, pl_byteorder_get_u16be(pdu + 5u),
+            pl_byteorder_get_u16be(pdu + 7u), values);
+    case 0x2Bu:
+        return pl_modbus_client_read_device_identification(&client, UNIT, pdu[3], object,
+                                                           sizeof object_texts[0]);
     default:
         return false;
     }
@@ -132,6 +162,7 @@ static void check_client(const pl_modbus_framing_t *framing)
     uint8_t       frame[2u * FRAME_SIZE] = {0};
     uint8_t       bits[PDU_SIZE] = {0};
     uint16_t      values[PDU_SIZE] = {0};
+    char          object[sizeof object_texts[0]] = {0};
 
     pl_modbus_client_init(&client, &(pl_modbus_client_config_t){
                                        .framing = framing,
@@ -140,7 +171,7 @@ static void check_client(const pl_modbus_framing_t *framing)
                                        .byte_timeout_us = 1000u,
                                        .response_timeout_us = 1000u,
                                    });
-    PL_CHECK(start(bits, values));
+    PL_CHECK(start(bits, values, object));
     PL_CHECK_EQ(pl_modbus_client_poll(&client, 0u), PL_MODBUS_PENDING);
     PL_CHECK_EQ(drain_client(&client, frame, sizeof frame), request.len);
     PL_CHECK_MEM_EQ(frame, request.data, request.len);
@@ -154,7 +185,11 @@ static void check_client(const pl_modbus_framing_t *framing)
     PL_CHECK_EQ(pl_modbus_client_poll(&client, 0u), PL_MODBUS_OK);
     if (function <= 0x02u) {
         PL_CHECK_MEM_EQ(bits, response_pdu.data + 2u, response_pdu.data[1]);
-    } else if (function <= 0x04u) {
+    } else if (function == 0x08u) {
+        PL_CHECK_EQ(values[0], pl_byteorder_get_u16be(response_pdu.data + 3u));
+    } else if (function == 0x2Bu) {
+        PL_CHECK(strcmp(object, object_texts[0]) == 0);
+    } else if (function <= 0x04u || function == 0x17u) {
         for (size_t i = 0; i < response_pdu.data[1] / 2u; ++i) {
             PL_CHECK_EQ(values[i], pl_byteorder_get_u16be(response_pdu.data + 2u + 2u * i));
         }
@@ -172,7 +207,11 @@ static size_t check_format(const pl_modbus_framing_t *framing)
     memset(&tables, 0, sizeof tables);
     while (next_line(&r)) {
         if (accept_word(&r, "set")) {
-            set_table(&r);
+            if (accept_word(&r, "object")) {
+                set_object(&r);
+            } else {
+                set_table(&r);
+            }
         } else if (accept_word(&r, "exchange")) {
             name_len = next_word(&r, &name);
             request_pdu.len = next_bytes(&r, request_pdu.data, sizeof request_pdu.data);
@@ -197,8 +236,8 @@ static size_t check_format(const pl_modbus_framing_t *framing)
 
 int main(void)
 {
-    PL_CHECK_EQ(check_format(&pl_modbus_rtu), 15u);
-    PL_CHECK_EQ(check_format(&pl_modbus_ascii), 15u);
-    PL_CHECK_EQ(check_format(&pl_modbus_tcp), 15u);
+    PL_CHECK_EQ(check_format(&pl_modbus_rtu), 19u);
+    PL_CHECK_EQ(check_format(&pl_modbus_ascii), 19u);
+    PL_CHECK_EQ(check_format(&pl_modbus_tcp), 18u);
     return PL_CHECK_RESULT();
 }

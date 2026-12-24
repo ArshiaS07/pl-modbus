@@ -269,6 +269,104 @@ static void test_tcp(void)
 }
 
 /* A reset ends the active request without a status. */
+static void test_additional_functions(void)
+{
+    uint16_t result = 0u;
+    char     text[4] = "???";
+    uint8_t  response[3] = {0};
+    size_t   len = 9u;
+
+    init(&pl_modbus_ascii);
+
+    /* Diagnostics: the counter, another sub-function, data that is not repeated */
+    PL_CHECK(pl_modbus_client_diagnostics(&client, 17u, 0x0Bu, 0u, &result));
+    send(17u);
+    receive(":1108000B123496\r\n");
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_OK);
+    PL_CHECK_EQ(result, 0x1234u);
+    PL_CHECK(pl_modbus_client_diagnostics(&client, 17u, 0x0Bu, 0u, &result));
+    send(17u);
+    receive(":1108000C0000DB\r\n");
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_ERR_RESPONSE);
+    PL_CHECK(pl_modbus_client_diagnostics(&client, 17u, 0u, 0x0100u, &result));
+    send(17u);
+    receive(":110800000200E5\r\n");
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_ERR_RESPONSE);
+    PL_CHECK_EQ(result, 0x1234u);
+    PL_CHECK(pl_modbus_client_diagnostics(&client, 17u, 0x0Au, 0u, NULL));
+    send(17u);
+    receive(":1108000A0000DD\r\n");
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_OK);
+
+    /* Category of the requested object */
+    static const uint8_t categories[][2] = {{0x02, '1'}, {0x03, '2'}, {0x7F, '2'}, {0x80, '3'}};
+
+    for (size_t i = 0; i < sizeof categories / sizeof categories[0]; ++i) {
+        uint8_t frame[20];
+
+        pl_modbus_client_reset(&client);
+        PL_CHECK(pl_modbus_client_read_device_identification(&client, 17u, categories[i][0], text,
+                                                             sizeof text));
+        PL_CHECK_EQ(poll_after(0u), PL_MODBUS_PENDING);
+        PL_CHECK_EQ(drain_client(&client, frame, sizeof frame), 15u);
+        PL_CHECK_EQ(frame[8], categories[i][1]);
+    }
+    pl_modbus_client_reset(&client);
+
+    /* An empty object */
+    PL_CHECK(pl_modbus_client_read_device_identification(&client, 17u, 0u, text, 1u));
+    send(15u);
+    receive(":112B0E0181000001000033\r\n");
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_OK);
+    PL_CHECK_EQ(text[0], '\0');
+    memcpy(text, "???", sizeof text);
+
+    /* Device identification: 3 characters fit, 4 do not; another object; length beyond the frame */
+    static const struct {
+        const char        *response;
+        pl_modbus_status_t status;
+    } objects[] = {
+        {":112B0E018100000100034142436A\r\n", PL_MODBUS_OK},
+        {":112B0E018100000100044142434425\r\n", PL_MODBUS_ERR_RESPONSE},
+        {":112B0E0181000001010141F0\r\n", PL_MODBUS_ERR_RESPONSE},
+        {":112B0E0181000001000241F0\r\n", PL_MODBUS_ERR_RESPONSE},
+        {":112B0E018100000034\r\n", PL_MODBUS_ERR_RESPONSE},
+        {":112B0E0281000001000141F0\r\n", PL_MODBUS_ERR_RESPONSE},
+    };
+
+    for (size_t i = 0; i < sizeof objects / sizeof objects[0]; ++i) {
+        PL_CHECK(pl_modbus_client_read_device_identification(&client, 17u, 0u, text, sizeof text));
+        send(15u);
+        receive(objects[i].response);
+        PL_CHECK_EQ(poll_after(0u), objects[i].status);
+        PL_CHECK(strcmp(text, "ABC") == 0);
+    }
+
+    /* Custom function: 3 bytes fit, 4 do not; none in either direction; broadcast */
+    PL_CHECK(pl_modbus_client_custom_function(&client, 17u, 0x41u, (const uint8_t *)"\x09", 1u,
+                                              response, sizeof response, &len));
+    PL_CHECK_EQ(len, 0u);
+    send(11u);
+    receive(":1141010203A8\r\n");
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_OK);
+    PL_CHECK_EQ(len, 3u);
+    PL_CHECK_MEM_EQ(response, "\x01\x02\x03", 3u);
+    PL_CHECK(pl_modbus_client_custom_function(&client, 17u, 0x41u, NULL, 0u, response,
+                                              sizeof response, &len));
+    send(9u);
+    receive(":114101020304A4\r\n");
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_ERR_RESPONSE);
+    PL_CHECK_EQ(len, 0u);
+    PL_CHECK(pl_modbus_client_custom_function(&client, 17u, 0x03u, NULL, 0u, NULL, 0u, &len));
+    send(9u);
+    receive(":1103EC\r\n");
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_OK);
+    PL_CHECK(pl_modbus_client_custom_function(&client, PL_MODBUS_BROADCAST, 0x41u, NULL, 0u, NULL,
+                                              0u, &len));
+    send(9u);
+    PL_CHECK_EQ(poll_after(TURNAROUND_US), PL_MODBUS_OK);
+}
+
 static void test_reset(void)
 {
     init(&pl_modbus_ascii);
@@ -287,6 +385,7 @@ int main(void)
     test_timeout();
     test_broadcast();
     test_tcp();
+    test_additional_functions();
     test_reset();
     return PL_CHECK_RESULT();
 }

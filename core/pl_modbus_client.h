@@ -84,7 +84,9 @@ typedef struct {
     uint32_t              unexpected;
     pl_modbus_exception_t exception;
     uint16_t              transaction;
-    uint16_t              count;   /**< Number of elements to be read. */
+    size_t               *response_len; /**< Custom function: set to the size of the response. */
+    uint16_t              count;        /**< Number of elements to be read, or size of dst. */
+    uint8_t               response;     /**< Kind of the response. */
     uint8_t               echo[7]; /**< Part of the request that is repeated in the response. */
     uint8_t               echo_len;
     uint8_t               unit_id;
@@ -135,6 +137,36 @@ bool pl_modbus_client_write_single_register(pl_modbus_client_t *client, uint8_t 
 /** Function code 16: (register AND @p and_mask) OR (@p or_mask AND NOT @p and_mask). */
 bool pl_modbus_client_mask_write_register(pl_modbus_client_t *client, uint8_t unit_id,
                                           uint16_t address, uint16_t and_mask, uint16_t or_mask);
+/** Function code 17: writes, then reads. Up to PL_MODBUS_READ_WRITE_REGISTERS_MAX are written. */
+bool pl_modbus_client_read_write_multiple_registers(pl_modbus_client_t *client, uint8_t unit_id,
+                                                    uint16_t read_address, uint16_t read_count,
+                                                    uint16_t *read_values, uint16_t write_address,
+                                                    uint16_t        write_count,
+                                                    const uint16_t *write_values);
+/**
+ * Function code 08, for servers on a serial line. @p sub_function is one of
+ * @ref pl_modbus_diagnostic_t or another code of AP 6.8.1. @p data is 0 except for
+ * PL_MODBUS_DIAGNOSTIC_QUERY_DATA. @p result is set to the data of the response, and may be NULL.
+ */
+bool pl_modbus_client_diagnostics(pl_modbus_client_t *client, uint8_t unit_id,
+                                  uint16_t sub_function, uint16_t data, uint16_t *result);
+/**
+ * Function code 2B/0E: reads one object of the device identification, see
+ * @ref pl_modbus_object_id_t. @p text is terminated by 0; PL_MODBUS_OBJECT_LENGTH_MAX + 1 characters
+ * are always sufficient. An object that the server does not have, or that does not fit, leads to
+ * PL_MODBUS_ERR_RESPONSE.
+ */
+bool pl_modbus_client_read_device_identification(pl_modbus_client_t *client, uint8_t unit_id,
+                                                 uint8_t object_id, char *text, size_t size);
+/**
+ * Any function code from 1 to 127. @p data are the bytes after the function code, at most
+ * PL_MODBUS_DATA_MAX. Those of the response are stored in @p response, and their number in
+ * @p response_len. A response that does not fit leads to PL_MODBUS_ERR_RESPONSE. With RTU, the
+ * response to an unknown function code ends with a silence.
+ */
+bool pl_modbus_client_custom_function(pl_modbus_client_t *client, uint8_t unit_id, uint8_t function,
+                                      const uint8_t *data, size_t len, uint8_t *response,
+                                      size_t size, size_t *response_len);
 /** @} */
 
 /** @name Received bytes, see pl_modbus_server_reserve() and pl_modbus_server_commit(). */

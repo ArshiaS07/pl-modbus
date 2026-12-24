@@ -13,6 +13,15 @@
 #define COIL_OFF 0x0000u
 #define COIL_ON  0xFF00u
 
+/* Kind of a response, and what it contains after the function code */
+enum {
+    RESPONSE_DATA,           /* bits or registers */
+    RESPONSE_ECHO,           /* the start of the request */
+    RESPONSE_DIAGNOSTICS,    /* sub-function, data */
+    RESPONSE_IDENTIFICATION, /* a list of objects */
+    RESPONSE_CUSTOM,         /* any bytes */
+};
+
 static bool is_broadcast(const pl_modbus_client_t *client)
 {
     return client->channel.framing->serial && client->unit_id == PL_MODBUS_BROADCAST;
@@ -41,13 +50,15 @@ static uint8_t *begin(pl_modbus_client_t *client, uint8_t function, uint16_t add
 }
 
 /* echo_len: number of bytes of the request that are repeated in the response. */
-static void start(pl_modbus_client_t *client, uint8_t unit_id, size_t pdu_len, size_t echo_len)
+static void start(pl_modbus_client_t *client, uint8_t unit_id, uint8_t response, size_t pdu_len,
+                  size_t echo_len)
 {
     pl_modbus_channel_t *ch = &client->channel;
 
     assert(echo_len <= sizeof(client->echo));
     memcpy(client->echo, pl_modbus_channel_pdu(ch), echo_len);
     client->echo_len = (uint8_t)echo_len;
+    client->response = response;
     client->unit_id = unit_id;
     client->active = true;
     client->restart = true;
@@ -72,7 +83,7 @@ static bool start_read(pl_modbus_client_t *client, uint8_t unit_id, uint8_t func
     (void)begin(client, function, address, count);
     client->dst = dst;
     client->count = count;
-    start(client, unit_id, 5u, 1u);
+    start(client, unit_id, RESPONSE_DATA, 5u, 1u);
     return true;
 }
 
@@ -85,7 +96,7 @@ static bool start_write(pl_modbus_client_t *client, uint8_t unit_id, uint8_t fun
         return false;
     }
     (void)begin(client, function, address, value);
-    start(client, unit_id, 5u, 5u);
+    start(client, unit_id, RESPONSE_ECHO, 5u, 5u);
     return true;
 }
 
@@ -132,7 +143,7 @@ bool pl_modbus_client_write_multiple_coils(pl_modbus_client_t *client, uint8_t u
     if (count % 8u != 0u) {
         pdu[5u + bytes] &= (uint8_t)((1u << (count % 8u)) - 1u);
     }
-    start(client, unit_id, 6u + bytes, 5u);
+    start(client, unit_id, RESPONSE_ECHO, 6u + bytes, 5u);
     return true;
 }
 
@@ -154,7 +165,7 @@ bool pl_modbus_client_write_multiple_registers(pl_modbus_client_t *client, uint8
     pdu[5] = (uint8_t)bytes;
     memcpy(pdu + 6u, values, bytes);
     pl_modbus_registers_to_wire(pdu + 6u, count);
-    start(client, unit_id, 6u + bytes, 5u);
+    start(client, unit_id, RESPONSE_ECHO, 6u + bytes, 5u);
     return true;
 }
 
@@ -179,7 +190,109 @@ bool pl_modbus_client_mask_write_register(pl_modbus_client_t *client, uint8_t un
         return false;
     }
     pl_byteorder_put_u16be(begin(client, 0x16u, address, and_mask) + 5u, or_mask);
-    start(client, unit_id, 7u, 7u);
+    start(client, unit_id, RESPONSE_ECHO, 7u, 7u);
+    return true;
+}
+
+bool pl_modbus_client_read_write_multiple_registers(pl_modbus_client_t *client, uint8_t unit_id,
+                                                    uint16_t read_address, uint16_t read_count,
+                                                    uint16_t *read_values, uint16_t write_address,
+                                                    uint16_t        write_count,
+                                                    const uint16_t *write_values)
+{
+    assert(client != NULL);
+    assert(read_values != NULL);
+    assert(write_values != NULL);
+    assert(read_count >= 1u && read_count <= PL_MODBUS_READ_REGISTERS_MAX);
+    assert(write_count >= 1u && write_count <= PL_MODBUS_READ_WRITE_REGISTERS_MAX);
+    assert(!client->channel.framing->serial || unit_id != PL_MODBUS_BROADCAST);
+
+    if (!is_ready(client)) {
+        return false;
+    }
+
+    const size_t bytes = 2u * (size_t)write_count;
+    uint8_t     *pdu = begin(client, 0x17u, read_address, read_count);
+
+    pl_byteorder_put_u16be(pdu + 5u, write_address);
+    pl_byteorder_put_u16be(pdu + 7u, write_count);
+    pdu[9] = (uint8_t)bytes;
+    memcpy(pdu + 10u, write_values, bytes);
+    pl_modbus_registers_to_wire(pdu + 10u, write_count);
+    client->dst = read_values;
+    client->count = read_count;
+    start(client, unit_id, RESPONSE_DATA, 10u + bytes, 1u);
+    return true;
+}
+
+bool pl_modbus_client_diagnostics(pl_modbus_client_t *client, uint8_t unit_id,
+                                  uint16_t sub_function, uint16_t data, uint16_t *result)
+{
+    assert(client != NULL);
+    assert(!client->channel.framing->serial || unit_id != PL_MODBUS_BROADCAST);
+
+    if (!is_ready(client)) {
+        return false;
+    }
+    (void)begin(client, 0x08u, sub_function, data);
+    client->dst = result;
+    start(client, unit_id, RESPONSE_DIAGNOSTICS, 5u, 5u);
+    return true;
+}
+
+bool pl_modbus_client_read_device_identification(pl_modbus_client_t *client, uint8_t unit_id,
+                                                 uint8_t object_id, char *text, size_t size)
+{
+    assert(client != NULL);
+    assert(text != NULL);
+    assert(size >= 1u);
+    assert(!client->channel.framing->serial || unit_id != PL_MODBUS_BROADCAST);
+
+    if (!is_ready(client)) {
+        return false;
+    }
+
+    uint8_t *pdu = pl_modbus_channel_pdu(&client->channel);
+
+    /* Stream access to the category of the object, starting with it. Individual access is optional
+     * for a server (AP 6.21). */
+    pdu[0] = 0x2Bu;
+    pdu[1] = 0x0Eu;
+    pdu[2] = object_id <= 0x02u ? 1u : object_id <= 0x7Fu ? 2u : 3u;
+    pdu[3] = object_id;
+    client->dst = text;
+    client->count =
+        (uint16_t)(size <= PL_MODBUS_OBJECT_LENGTH_MAX ? size : PL_MODBUS_OBJECT_LENGTH_MAX + 1u);
+    start(client, unit_id, RESPONSE_IDENTIFICATION, 4u, 4u);
+    return true;
+}
+
+bool pl_modbus_client_custom_function(pl_modbus_client_t *client, uint8_t unit_id, uint8_t function,
+                                      const uint8_t *data, size_t len, uint8_t *response,
+                                      size_t size, size_t *response_len)
+{
+    assert(client != NULL);
+    assert(function >= 1u && function < EXCEPTION_FLAG);
+    assert(data != NULL || len == 0u);
+    assert(len <= PL_MODBUS_DATA_MAX);
+    assert(response != NULL || size == 0u);
+    assert(response_len != NULL);
+
+    if (!is_ready(client)) {
+        return false;
+    }
+
+    uint8_t *pdu = pl_modbus_channel_pdu(&client->channel);
+
+    pdu[0] = function;
+    if (len != 0u) {
+        memcpy(pdu + 1u, data, len);
+    }
+    client->dst = response;
+    client->count = (uint16_t)(size <= PL_MODBUS_DATA_MAX ? size : PL_MODBUS_DATA_MAX);
+    client->response_len = response_len;
+    *response_len = 0u;
+    start(client, unit_id, RESPONSE_CUSTOM, 1u + len, 1u);
     return true;
 }
 
@@ -223,6 +336,66 @@ static bool store(const pl_modbus_client_t *client, uint8_t *pdu, size_t len)
     return true;
 }
 
+static bool store_diagnostics(const pl_modbus_client_t *client, const uint8_t *pdu, size_t len)
+{
+    /* Function code and sub-function, for the echo of data also the data */
+    const uint16_t sub_function = pl_byteorder_get_u16be(client->echo + 1u);
+    const size_t   repeated = sub_function == PL_MODBUS_DIAGNOSTIC_QUERY_DATA ? 5u : 3u;
+
+    if (len != 5u || memcmp(pdu, client->echo, repeated) != 0) {
+        return false;
+    }
+    if (client->dst != NULL) {
+        *(uint16_t *)client->dst = pl_byteorder_get_u16be(pdu + 3u);
+    }
+    return true;
+}
+
+/* The requested object is the first one of the response. */
+static bool store_object(const pl_modbus_client_t *client, const uint8_t *pdu, size_t len)
+{
+    char *text = client->dst;
+
+    if (len < 9u || memcmp(pdu, client->echo, 3u) != 0 || pdu[6] == 0u ||
+        pdu[7] != client->echo[3] || len < 9u + (size_t)pdu[8] || pdu[8] >= client->count) {
+        return false;
+    }
+    memcpy(text, pdu + 9u, pdu[8]);
+    text[pdu[8]] = '\0';
+    return true;
+}
+
+static bool store_custom(const pl_modbus_client_t *client, const uint8_t *pdu, size_t len)
+{
+    const size_t data_len = len - 1u;
+
+    if (data_len > client->count) {
+        return false;
+    }
+    if (data_len != 0u) {
+        memcpy(client->dst, pdu + 1u, data_len);
+    }
+    *client->response_len = data_len;
+    return true;
+}
+
+/* Checks a response and stores its data. Returns false if it does not match the request. */
+static bool accept(const pl_modbus_client_t *client, uint8_t *pdu, size_t len)
+{
+    switch (client->response) {
+    case RESPONSE_DATA:
+        return store(client, pdu, len);
+    case RESPONSE_DIAGNOSTICS:
+        return store_diagnostics(client, pdu, len);
+    case RESPONSE_IDENTIFICATION:
+        return store_object(client, pdu, len);
+    case RESPONSE_CUSTOM:
+        return store_custom(client, pdu, len);
+    default: /* RESPONSE_ECHO */
+        return len == client->echo_len && memcmp(pdu, client->echo, len) == 0;
+    }
+}
+
 static pl_modbus_status_t process(pl_modbus_client_t *client)
 {
     uint8_t     *pdu = pl_modbus_channel_pdu(&client->channel);
@@ -235,12 +408,7 @@ static pl_modbus_status_t process(pl_modbus_client_t *client)
         client->exception = (pl_modbus_exception_t)pdu[1];
         return PL_MODBUS_ERR_EXCEPTION;
     }
-
-    const bool valid = client->echo_len == 1u
-                           ? store(client, pdu, len)
-                           : len == client->echo_len && memcmp(pdu, client->echo, len) == 0;
-
-    return valid ? PL_MODBUS_OK : PL_MODBUS_ERR_RESPONSE;
+    return accept(client, pdu, len) ? PL_MODBUS_OK : PL_MODBUS_ERR_RESPONSE;
 }
 
 /* Result of an active request without a response. */

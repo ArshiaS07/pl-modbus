@@ -84,7 +84,8 @@ content is not sufficient:
 1. The size of a frame follows from its function code and byte count. The frame
    ends when this size is reached and the CRC is correct.
 2. If the function code is unknown, the frame ends after `byte_timeout_us`
-   without a received byte.
+   without a received byte. The same applies to function code 08 with more than
+   2 bytes of data, because its size is not contained in the frame.
 3. If the CRC is wrong, everything up to the next silence is discarded. The
    library does not search for a frame within the received bytes: each position
    has a probability of 1 in 65536 for a CRC that matches by chance, and the
@@ -107,8 +108,8 @@ these responses would be taken for a request.
 
 If the other server does not respond and the client repeats the request, the CRC
 shows that the frame is not the expected response. For the function codes 07,
-0B, 0C and 11, the request is shorter than the response. A repeated request then
-requires a silence after it.
+0B, 0C, 11 and 2B, the request is shorter than the response. A repeated request
+then requires a silence after it.
 
 ### Measurement
 
@@ -166,6 +167,15 @@ unknown. The library reports a fault, and the application closes the connection.
 - Function code 16 calls the read function and then the write function. Both
   calls belong to the same `poll`. If an interrupt handler or another thread
   changes the register in between, its change is lost.
+- Function code 17 has a function of its own, because both blocks have to be
+  valid before anything is written. With the read and the write function, an
+  invalid read address would be detected after the write access. The function
+  uses one array for both directions: request and response together do not fit
+  into the buffer.
+- `custom_function` receives the data in the buffer and replaces it by the data
+  of the response. It is called only for function codes and sub-functions that
+  the library does not support. It therefore cannot change the meaning of the
+  others.
 - The library checks the count, the byte count and the end of the address space.
   Which addresses exist is known to the application only.
 
@@ -179,6 +189,9 @@ unknown. The library reports a fault, and the application closes the connection.
   request, with TCP the transaction identifier instead of the unit identifier
   (TCP 4.4.1.3). Other responses are counted as `unexpected`, and the response
   time continues.
+- The device identification is read one object at a time, so that one array for
+  one string is sufficient. The request uses the stream access, which every
+  server supports; the access to a single object is optional (AP 6.21).
 - RTU and ASCII have no transaction identifier. If a response arrives after its
   timeout, during the next request, it is accepted if unit identifier, function
   code and size match. The data then belongs to the previous request. The
@@ -218,8 +231,8 @@ Compiled for size (`-Os`), all frame formats, server and client:
 
 | | Cortex-M4 | ATmega128A |
 |---|---|---|
-| Code | 3.9 KB | 6.7 KB |
-| Server without buffer | 68 bytes | 58 bytes |
-| Client without buffer | 92 bytes | 81 bytes |
+| Code | 5.5 KB | 9.2 KB |
+| Server without buffer | 76 bytes | 62 bytes |
+| Client without buffer | 96 bytes | 84 bytes |
 
 The buffer has 258 bytes for RTU, 262 for TCP and 514 for ASCII.

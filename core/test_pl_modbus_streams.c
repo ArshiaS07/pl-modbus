@@ -9,7 +9,7 @@
 #include <stdio.h>
 
 #define SILENCE_US 1750u
-#define PART_SIZE  64u
+#define PART_SIZE  128u
 
 static const uint8_t text[] = {
 #include "streams.inc"
@@ -122,6 +122,6 @@ int main(void)
         }
         ++streams;
     }
-    PL_CHECK_EQ(streams, 43u);
+    PL_CHECK_EQ(streams, 48u);
     return PL_CHECK_RESULT();
 }

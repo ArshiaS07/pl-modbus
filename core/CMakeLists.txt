@@ -26,5 +26,7 @@ if(PL_MODBUS_BUILD_TESTS)
     pl_modbus_embed(test_pl_modbus_streams ${PROJECT_SOURCE_DIR}/vectors/streams.txt)
     pl_modbus_add_assert_test(test_pl_modbus_asserts LIBRARIES pl::modbus
         CASES buffer_too_small server_unit_0 server_unit_248 commit_too_long consume_too_long
-              read_count_0 read_count_126 read_broadcast write_count_124)
+              read_count_0 read_count_126 read_broadcast write_count_124 read_write_count_122
+              diagnostics_broadcast custom_function_128 custom_data_253 objects_missing
+              objects_order objects_too_long)
 endif()

@@ -111,6 +111,23 @@ static inline pl_modbus_exception_t write_multiple_registers(void *ctx, uint8_t 
     return exception;
 }
 
+static inline pl_modbus_exception_t
+read_write_multiple_registers(void *ctx, uint8_t unit_id, uint16_t read_address,
+                              uint16_t read_count, uint16_t write_address, uint16_t write_count,
+                              uint16_t *values)
+{
+    tables_t             *tables = ctx;
+    pl_modbus_exception_t exception = check_range(read_address, read_count, REGISTERS_SIZE);
+
+    if (exception == PL_MODBUS_EXCEPTION_NONE) {
+        exception = write_multiple_registers(ctx, unit_id, write_address, write_count, values);
+    }
+    if (exception == PL_MODBUS_EXCEPTION_NONE) {
+        exception = read_table(tables->holding, read_address, read_count, values);
+    }
+    return exception;
+}
+
 static const pl_modbus_server_ops_t table_ops = {
     .read_coils = read_coils,
     .read_discrete_inputs = read_discrete_inputs,
@@ -118,6 +135,7 @@ static const pl_modbus_server_ops_t table_ops = {
     .read_input_registers = read_input_registers,
     .write_multiple_coils = write_multiple_coils,
     .write_multiple_registers = write_multiple_registers,
+    .read_write_multiple_registers = read_write_multiple_registers,
 };
 
 /* Passes bytes to a server or client as a serial port would, at most `step` per read. Returns the

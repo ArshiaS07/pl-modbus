@@ -75,7 +75,37 @@ uint32_t pl_modbus_rtu_interframe_delay_us(uint32_t baud);
 #define PL_MODBUS_WRITE_BITS_MAX      1968u
 #define PL_MODBUS_READ_REGISTERS_MAX  125u
 #define PL_MODBUS_WRITE_REGISTERS_MAX 123u
+/** Registers written by function code 17, which reads up to PL_MODBUS_READ_REGISTERS_MAX. */
+#define PL_MODBUS_READ_WRITE_REGISTERS_MAX 121u
+/** Bytes after the function code (AP 4.1). */
+#define PL_MODBUS_DATA_MAX 252u
 /** @} */
+
+/** @brief Sub-functions of the diagnostics, function code 08, that a server supports (AP 6.8.1). */
+typedef enum {
+    PL_MODBUS_DIAGNOSTIC_QUERY_DATA = 0x00,     /**< The data is returned. */
+    PL_MODBUS_DIAGNOSTIC_CLEAR_COUNTERS = 0x0A, /**< Sets all counters to 0. */
+    PL_MODBUS_DIAGNOSTIC_BUS_MESSAGES = 0x0B,   /**< Counters: see pl_modbus_server_stats_t. */
+    PL_MODBUS_DIAGNOSTIC_BUS_ERRORS = 0x0C,
+    PL_MODBUS_DIAGNOSTIC_EXCEPTIONS = 0x0D,
+    PL_MODBUS_DIAGNOSTIC_MESSAGES = 0x0E,
+    PL_MODBUS_DIAGNOSTIC_NO_RESPONSES = 0x0F,
+} pl_modbus_diagnostic_t;
+
+/** @brief Objects of the device identification (AP 6.21). The first three are mandatory, 80 to FF
+ *         are defined by the device. */
+typedef enum {
+    PL_MODBUS_OBJECT_VENDOR_NAME = 0x00,
+    PL_MODBUS_OBJECT_PRODUCT_CODE = 0x01,
+    PL_MODBUS_OBJECT_MAJOR_MINOR_REVISION = 0x02,
+    PL_MODBUS_OBJECT_VENDOR_URL = 0x03,
+    PL_MODBUS_OBJECT_PRODUCT_NAME = 0x04,
+    PL_MODBUS_OBJECT_MODEL_NAME = 0x05,
+    PL_MODBUS_OBJECT_USER_APPLICATION_NAME = 0x06,
+} pl_modbus_object_id_t;
+
+/** @brief Largest length of an object: it has to fit into one response. */
+#define PL_MODBUS_OBJECT_LENGTH_MAX 244u
 
 /** @brief Broadcast address on a serial line (SL 2.2). */
 #define PL_MODBUS_BROADCAST 0u

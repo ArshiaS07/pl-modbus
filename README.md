@@ -3,7 +3,8 @@
 Modbus server and client in C for microcontrollers and PCs.
 
 - RTU and ASCII on a serial line, and TCP
-- Function codes 01 to 06, 0F, 10 and 16 (hexadecimal)
+- Function codes 01 to 06, 08, 0F, 10, 16, 17 and 2B/0E (hexadecimal), others by
+  a function of the application
 - No input or output: the application transfers the bytes from and to a serial
   port or a socket
 - No blocking calls, one buffer for one frame
@@ -77,7 +78,18 @@ bool pl_modbus_client_read_holding_registers(
 | Input registers | `read_input_registers` (04) | |
 
 The client also has `write_single_coil` (05), `write_single_register` (06) and
-`mask_write_register` (16).
+`mask_write_register` (16). `read_write_multiple_registers` (17) exists on both
+sides.
+
+Function codes without a table:
+
+| Function code | Server | Client |
+|---|---|---|
+| 08, Diagnostics, serial line only | answered from `stats` | `diagnostics` |
+| 2B/0E, Read Device Identification | `objects` in the configuration | `read_device_identification` |
+| others | `custom_function` | `custom_function` |
+
+A client can set the counters of `stats` to 0 with function code 08.
 
 `pl_modbus_client_poll()` returns the status of a request once:
 
@@ -96,8 +108,9 @@ The client also has `write_single_coil` (05), `write_single_register` (06) and
   `uint16_t`: the registers of a request or response are accessed in place.
 - RTU: the end of a frame is determined from its content and CRC. The
   application may read the bytes late, for example from the receive buffer of a
-  serial port. A silence only ends damaged frames and frames with an unknown
-  function code. The pause of 1.5 characters within a frame is not checked.
+  serial port. A silence only ends damaged frames, frames with an unknown
+  function code, and those of function code 08 with more than 2 bytes of data.
+  The pause of 1.5 characters within a frame is not checked.
 - RTU on a PC: a USB adapter may deliver a frame with pauses of several 100 ms.
   `byte_timeout_us` has to be longer, otherwise the frame is discarded.
 - RTU: after a damaged frame, everything up to the next silence is discarded.

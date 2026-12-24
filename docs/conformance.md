@@ -21,7 +21,7 @@ Hexadecimal, sections of AP:
 | 05 | Write Single Coil | 6.5 | yes | yes |
 | 06 | Write Single Register | 6.6 | yes | yes |
 | 07 | Read Exception Status | 6.7 | no | no |
-| 08 | Diagnostics | 6.8 | no | no |
+| 08 | Diagnostics | 6.8 | 00, 0A to 0F | yes |
 | 0B | Get Comm Event Counter | 6.9 | no | no |
 | 0C | Get Comm Event Log | 6.10 | no | no |
 | 0F | Write Multiple Coils | 6.11 | yes | yes |
@@ -29,13 +29,23 @@ Hexadecimal, sections of AP:
 | 11 | Report Server ID | 6.13 | no | no |
 | 14, 15 | Read, Write File Record | 6.14, 6.15 | no | no |
 | 16 | Mask Write Register | 6.16 | yes | yes |
-| 17 | Read/Write Multiple Registers | 6.17 | no | no |
+| 17 | Read/Write Multiple Registers | 6.17 | yes | yes |
 | 18 | Read FIFO Queue | 6.18 | no | no |
-| 2B | Encapsulated Interface Transport | 6.19 to 6.21 | no | no |
+| 2B/0D | CANopen General Reference | 6.20 | no | no |
+| 2B/0E | Read Device Identification | 6.21 | yes | yes, one object per request |
 
-A server answers all other function codes with exception 01. The exceptions 01,
-02 and 03 are returned in the order of the state diagrams in AP 6. All exception
-codes of AP 7 can be returned by the functions of the application.
+"No" means that the library does not interpret the data: the application can
+implement these function codes, and the other sub-functions of 08, with
+`custom_function` in the server and in the client. Without it, a server answers
+with exception 01. Function code 08 is defined for a serial line only (AP 6.8);
+with TCP, it is treated like an unknown one.
+
+The device identification supports the access codes 01 to 04 and all three
+conformity levels. The objects are strings of at most 244 characters.
+
+The exceptions 01, 02 and 03 are returned in the order of the state diagrams in
+AP 6. All exception codes of AP 7 can be returned by the functions of the
+application.
 
 ## Serial line
 
@@ -49,7 +59,7 @@ codes of AP 7 can be returned by the functions of the application.
 | Silence of 3.5 characters before a transmission | SL 2.5.1.1 | yes, `interframe_delay_us` |
 | ASCII frames of at most 513 characters, LRC | SL 2.5.2 | yes |
 | 1 s between the characters of an ASCII frame | SL 2.5.2.1 | yes, `byte_timeout_us` |
-| Diagnostic counters | SL 2.4.2, 6.1 | 0B to 0F as `stats`, not with function code 08 |
+| Diagnostic counters | SL 2.4.2, 6.1 | 0B to 0F, as `stats` and with function code 08 |
 | Baud rate, parity, electrical interface | SL 2.5, 3, 5 | outside the library |
 
 The application is responsible for the rest of an implementation class (SL 5):
@@ -69,7 +79,7 @@ configurable parity and ASCII for the regular class.
   required. A frame that is received completely after the initialization is
   accepted.
 - **ASCII, delimiter.** The end of a frame is always CR LF. It cannot be
-  changed, since this requires function code 08.
+  changed: sub-function 03 of function code 08 is not supported.
 - **Counters.** Characters outside an ASCII frame are counted as an error.
   Frames that are lost because of an overrun of the receiver are counted as
   damaged; the counters 10 to 12 (hexadecimal) do not exist.
@@ -108,4 +118,4 @@ between the library and the socket.
 |---|---|
 | Examples in AP 6 and 7 | `vectors/exchanges.txt`, all implemented function codes in the three frame formats |
 | Damaged, incomplete and adjacent frames | `vectors/streams.txt` |
-| pymodbus 3.16.3 | `tests/`, 600 random requests as server and as client in each frame format |
+| pymodbus 3.16.3 | `tests/`, 800 random requests as server and as client in each frame format |

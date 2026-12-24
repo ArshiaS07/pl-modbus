@@ -235,6 +235,12 @@ static void test_other_functions(void)
          {0x17, 0x00, 0x03, 0x00, 0x02, 0x00, 0x0E, 0x00, 0x01, 0x02, 0x00, 0xFF},
          {0x17, 0x04, 0x00, 0xFE, 0x0A, 0xCD}},
         {3, 0, {0x18, 0x04, 0xDE}, {0}},
+        {5, 5, {0x08, 0x00, 0x0B, 0x00, 0x00}, {0x08, 0x00, 0x0B, 0x00, 0x02}},
+        {4,
+         14,
+         {0x2B, 0x0E, 0x01, 0x00},
+         {0x2B, 0x0E, 0x01, 0x01, 0x00, 0x00, 0x03, 0x00, 0x01, 'V', 0x01, 0x00, 0x02, 0x00}},
+        {4, 7, {0x2B, 0x0E, 0x01, 0x00}, {0x2B, 0x0E, 0x01, 0x01, 0x00, 0x00, 0x00}},
     };
 
     for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; ++i) {
@@ -394,6 +400,27 @@ static void test_other_server(void)
     check_after(s, APPEND(s, n, OTHER_UNIT, 0x10, 0x00, 0x05, 0x00, 0x01), 3u);
 }
 
+/* The objects of a device identification exceed a frame. */
+static void test_long_identification(void)
+{
+    uint8_t s[300] = {0};
+    size_t  len = APPEND(s, 0u, OTHER_UNIT, 0x2B, 0x0E, 0x01, 0x00);
+
+    memcpy(s + len, (const uint8_t[]){OTHER_UNIT, 0x2B, 0x0E, 1, 1, 0, 0, 2, 0, 244}, 10u);
+    s[len + 254u] = 1u;
+    s[len + 255u] = 1u;
+    init();
+    PL_CHECK_EQ(feed_server(&server, s, len + 256u, 100u), len + 256u);
+    poll_after(0u);
+    poll_after(SILENCE_US);
+    PL_CHECK_EQ(server.channel.frames, 1u);
+    PL_CHECK_EQ(server.channel.errors, 1u);
+    len = APPEND(s, 0u, OWN_UNIT, 0x06, 0x00, 0x05, 0x00, 0x01);
+    PL_CHECK_EQ(feed_server(&server, s, len, 100u), len);
+    poll_after(0u);
+    PL_CHECK_EQ(take_response(), 8u);
+}
+
 /* A byte that arrives while a response is due delays the response. */
 static void test_byte_before_response(void)
 {
@@ -422,6 +449,7 @@ int main(void)
     test_other_functions();
     test_ambiguous_address();
     test_size();
+    test_long_identification();
     test_byte_before_response();
     return PL_CHECK_RESULT();
 }

@@ -10,9 +10,14 @@
  *
  *   <function code> <unit> <address> <count>             codes 1 to 4
  *   <function code> <unit> <address> <value>...          codes 5, 6, 15 and 16
+ *   8 <unit> <sub-function> <data>
  *   22 <unit> <address> <and mask> <or mask>
+ *   23 <unit> <address> <count> <address> <value>...     read, then written registers
+ *   43 <unit> <object> <size>                            at most size - 1 characters
  *
  *   ok <value>... | exception <code> | error <status>
+ *
+ * The values of code 43 are the codes of the characters.
  */
 #include "pl_modbus_client.h"
 #include "pl_modbus_server.h"
@@ -164,6 +169,20 @@ static pl_modbus_exception_t write_multiple_registers(void *ctx, uint8_t unit_id
     return PL_MODBUS_EXCEPTION_NONE;
 }
 
+static pl_modbus_exception_t read_write_multiple_registers(void *ctx, uint8_t unit_id,
+                                                           uint16_t read_address,
+                                                           uint16_t read_count,
+                                                           uint16_t write_address,
+                                                           uint16_t write_count, uint16_t *values)
+{
+    if ((uint32_t)read_address + read_count > REGISTERS ||
+        write_multiple_registers(ctx, unit_id, write_address, write_count, values) !=
+            PL_MODBUS_EXCEPTION_NONE) {
+        return PL_MODBUS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
+    }
+    return read_registers(holding_registers, read_address, read_count, values);
+}
+
 static const pl_modbus_server_ops_t ops = {
     .read_coils = read_coils,
     .read_discrete_inputs = read_discrete_inputs,
@@ -171,6 +190,12 @@ static const pl_modbus_server_ops_t ops = {
     .read_input_registers = read_input_registers,
     .write_multiple_coils = write_multiple_coils,
     .write_multiple_registers = write_multiple_registers,
+    .read_write_multiple_registers = read_write_multiple_registers,
+};
+
+static char                     long_text[201];
+static const pl_modbus_object_t objects[] = {
+    {0x00, "Vendor"}, {0x01, "Product"}, {0x02, "1.0"}, {0x05, long_text}, {0x80, "Private"},
 };
 
 static void run_server(pl_modbus_server_config_t config, int fd)
@@ -187,6 +212,9 @@ static void run_server(pl_modbus_server_config_t config, int fd)
     for (size_t i = 0; i < REGISTERS; ++i) {
         input_registers[i] = (uint16_t)(i * 257u);
     }
+    memset(long_text, 'x', sizeof long_text - 1u);
+    config.objects = objects;
+    config.object_count = sizeof objects / sizeof objects[0];
     config.unit_id = UNIT;
     config.ops = &ops;
     pl_modbus_server_init(&server, &config);
@@ -206,6 +234,8 @@ static void run_server(pl_modbus_server_config_t config, int fd)
 }
 
 /* Client */
+
+static char text[PL_MODBUS_OBJECT_LENGTH_MAX + 1u];
 
 /** Starts the request of a line. Returns the number of bits or registers to be read. */
 static size_t start(pl_modbus_client_t *client, const char *line, uint8_t *bits, uint16_t *values)
@@ -253,6 +283,9 @@ static size_t start(pl_modbus_client_t *client, const char *line, uint8_t *bits,
     case 6:
         started = pl_modbus_client_write_single_register(client, unit, address, first);
         break;
+    case 8:
+        started = pl_modbus_client_diagnostics(client, unit, address, first, values);
+        break;
     case 15:
         started = pl_modbus_client_write_multiple_coils(client, unit, address, count, written_bits);
         break;
@@ -262,6 +295,14 @@ static size_t start(pl_modbus_client_t *client, const char *line, uint8_t *bits,
     case 22:
         started = pl_modbus_client_mask_write_register(client, unit, address, first, written[1]);
         break;
+    case 23:
+        started = pl_modbus_client_read_write_multiple_registers(
+            client, unit, address, first, values, written[1], (uint16_t)(count - 2u), &written[2]);
+        break;
+    case 43:
+        started = pl_modbus_client_read_device_identification(client, unit, (uint8_t)address, text,
+                                                              first);
+        break;
     default:
         break;
     }
@@ -269,7 +310,10 @@ static size_t start(pl_modbus_client_t *client, const char *line, uint8_t *bits,
         (void)fprintf(stderr, "client: request %lu not started\n", n[0]);
         _Exit(EXIT_FAILURE);
     }
-    return n[0] <= 4u ? first : 0u;
+    if (n[0] == 8u) {
+        return 1u;
+    }
+    return n[0] <= 4u || n[0] == 23u ? first : 0u;
 }
 
 static void run_client(pl_modbus_client_config_t config, int fd)
@@ -309,6 +353,9 @@ static void run_client(pl_modbus_client_config_t config, int fd)
             (void)printf("ok");
             for (size_t i = 0; i < count; ++i) {
                 (void)printf(" %u", is_bits ? (unsigned)pl_modbus_bit_get(bits, i) : values[i]);
+            }
+            for (size_t i = 0; strncmp(line, "43 ", 3) == 0 && text[i] != '\0'; ++i) {
+                (void)printf(" %u", (unsigned)(uint8_t)text[i]);
             }
             (void)printf("\n");
         } else if (status == PL_MODBUS_ERR_EXCEPTION) {

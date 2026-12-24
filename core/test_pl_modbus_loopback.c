@@ -97,6 +97,76 @@ static void test_read_max(uint8_t unit_id)
     PL_CHECK_MEM_EQ(bits, tables.coils, sizeof bits);
 }
 
+static char                     longest[PL_MODBUS_OBJECT_LENGTH_MAX + 1u];
+static const pl_modbus_object_t objects[] = {{0, "V"}, {1, "P"}, {2, "1"}, {0x80, longest}};
+
+static void test_read_write_max(uint8_t unit_id)
+{
+    uint16_t values[PL_MODBUS_READ_REGISTERS_MAX];
+    uint16_t written[PL_MODBUS_READ_WRITE_REGISTERS_MAX];
+
+    for (size_t i = 0; i < PL_MODBUS_READ_WRITE_REGISTERS_MAX; ++i) {
+        written[i] = (uint16_t)(0xA55Au + 259u * i);
+    }
+    /* More read than written, then the opposite. The blocks overlap. */
+    PL_CHECK(pl_modbus_client_read_write_multiple_registers(
+        &client, unit_id, 10u, PL_MODBUS_READ_REGISTERS_MAX, values, 12u,
+        PL_MODBUS_READ_WRITE_REGISTERS_MAX, written));
+    PL_CHECK_EQ(run(), PL_MODBUS_OK);
+    PL_CHECK_MEM_EQ(tables.holding + 12u, written, sizeof written);
+    PL_CHECK_MEM_EQ(values, tables.holding + 10u, sizeof values);
+    PL_CHECK(pl_modbus_client_read_write_multiple_registers(
+        &client, unit_id, 5u, 1u, values, 4u, PL_MODBUS_READ_WRITE_REGISTERS_MAX, written));
+    PL_CHECK_EQ(run(), PL_MODBUS_OK);
+    PL_CHECK_EQ(values[0], written[1]);
+}
+
+/* Inverts the data. */
+static pl_modbus_exception_t invert(void *ctx, uint8_t unit_id, uint8_t function, uint8_t *data,
+                                    size_t *len)
+{
+    (void)ctx;
+    (void)unit_id;
+    (void)function;
+    for (size_t i = 0; i < *len; ++i) {
+        data[i] = (uint8_t)~data[i];
+    }
+    return PL_MODBUS_EXCEPTION_NONE;
+}
+
+static void test_custom_max(uint8_t unit_id)
+{
+    uint8_t data[PL_MODBUS_DATA_MAX];
+    uint8_t response[PL_MODBUS_DATA_MAX];
+    size_t  len = 0u;
+
+    for (size_t i = 0; i < sizeof data; ++i) {
+        data[i] = (uint8_t)i;
+    }
+    PL_CHECK(pl_modbus_client_custom_function(&client, unit_id, 0x41u, data, sizeof data, response,
+                                              sizeof response, &len));
+    PL_CHECK_EQ(run(), PL_MODBUS_OK);
+    PL_CHECK_EQ(len, sizeof response);
+    for (size_t i = 0; i < sizeof data; ++i) {
+        PL_CHECK_EQ(response[i] ^ data[i], 0xFFu);
+    }
+}
+
+static void test_longest_object(uint8_t unit_id)
+{
+    char text[PL_MODBUS_OBJECT_LENGTH_MAX + 2u] = {0};
+
+    PL_CHECK(pl_modbus_client_read_device_identification(&client, unit_id, 0x80u, text,
+                                                         PL_MODBUS_OBJECT_LENGTH_MAX));
+    PL_CHECK_EQ(run(), PL_MODBUS_ERR_RESPONSE);
+    for (size_t size = PL_MODBUS_OBJECT_LENGTH_MAX + 1u; size <= sizeof text; ++size) {
+        memset(text, 0, sizeof text);
+        PL_CHECK(pl_modbus_client_read_device_identification(&client, unit_id, 0x80u, text, size));
+        PL_CHECK_EQ(run(), PL_MODBUS_OK);
+        PL_CHECK(strcmp(text, longest) == 0);
+    }
+}
+
 static void test_others(uint8_t unit_id)
 {
     uint16_t value = 0u;
@@ -125,8 +195,11 @@ static void test_others(uint8_t unit_id)
 
 static void test_format(const pl_modbus_framing_t *framing, size_t buffer_words, uint8_t unit_id)
 {
-    const uint32_t interframe_delay_us = framing == &pl_modbus_rtu ? 1750u : 0u;
+    const uint32_t         interframe_delay_us = framing == &pl_modbus_rtu ? 1750u : 0u;
+    pl_modbus_server_ops_t ops = table_ops;
 
+    ops.custom_function = invert;
+    memset(longest, 'x', sizeof longest - 1u);
     memset(&tables, 0, sizeof tables);
     now_us = 0u;
     pl_modbus_server_init(&server, &(pl_modbus_server_config_t){
@@ -136,7 +209,9 @@ static void test_format(const pl_modbus_framing_t *framing, size_t buffer_words,
                                        .byte_timeout_us = 1750u,
                                        .interframe_delay_us = interframe_delay_us,
                                        .unit_id = unit_id,
-                                       .ops = &table_ops,
+                                       .ops = &ops,
+                                       .objects = objects,
+                                       .object_count = 4u,
                                        .ctx = &tables,
                                    });
     pl_modbus_client_init(&client, &(pl_modbus_client_config_t){
@@ -157,6 +232,9 @@ static void test_format(const pl_modbus_framing_t *framing, size_t buffer_words,
     }
     test_bits(unit_id, BITS_SIZE - PL_MODBUS_WRITE_BITS_MAX, PL_MODBUS_WRITE_BITS_MAX);
     test_read_max(unit_id);
+    test_read_write_max(unit_id);
+    test_custom_max(unit_id);
+    test_longest_object(unit_id);
     test_others(unit_id);
 
     pl_modbus_server_stats_t stats;

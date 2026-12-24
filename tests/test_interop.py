@@ -18,7 +18,7 @@ import sys
 import tty
 from dataclasses import dataclass, field
 
-from pymodbus import FramerType
+from pymodbus import FramerType, ModbusDeviceIdentification
 from pymodbus.client import AsyncModbusSerialClient, AsyncModbusTcpClient
 from pymodbus.server import ModbusSerialServer, ModbusTcpServer
 from pymodbus.simulator import DataType, SimData, SimDevice
@@ -28,14 +28,19 @@ BROADCAST = 0
 REGISTERS = 1000
 BITS = 2000
 BAUD = 115200
-REQUESTS = 600
+REQUESTS = 800
 FRAMERS = {"rtu": FramerType.RTU, "ascii": FramerType.ASCII, "tcp": FramerType.SOCKET}
 
 ILLEGAL_FUNCTION = 1
 ILLEGAL_DATA_ADDRESS = 2
 
-# Largest number of elements for each function code. Codes 5, 6 and 22 write one element.
-LIMITS = {1: 2000, 2: 2000, 3: 125, 4: 125, 5: 1, 6: 1, 15: 1968, 16: 123, 22: 1}
+# The same as in peer.c
+OBJECTS = {0: "Vendor", 1: "Product", 2: "1.0", 5: 200 * "x", 128: "Private"}
+
+# Largest number of elements for each function code. Codes 5, 6 and 22 write one element. Code 23
+# writes up to 121 registers and reads up to 125.
+LIMITS = {1: 2000, 2: 2000, 3: 125, 4: 125, 5: 1, 6: 1, 15: 1968, 16: 123, 22: 1, 23: 125}
+OTHER_CODES = (8, 43)  # without a table
 BIT_CODES = (1, 2, 5, 15)
 READ_CODES = (1, 2, 3, 4)
 
@@ -47,6 +52,7 @@ class Request:
     address: int
     count: int
     values: list[int] = field(default_factory=list)  # for code 22, the two masks
+    write_address: int = 0  # for code 23
 
 
 @dataclass(frozen=True)
@@ -67,6 +73,10 @@ class Model:
 
     def execute(self, r):
         """Returns the values read, or a failure."""
+        if r.code == 8:
+            return r.values
+        if r.code == 43:
+            return list(OBJECTS[r.address].encode())
         table = {
             1: self.coils,
             2: self.discrete_inputs,
@@ -75,10 +85,14 @@ class Model:
             15: self.coils,
         }.get(r.code, self.holding_registers)
         values = []
-        if r.address + r.count > len(table):
+        written_end = r.write_address + len(r.values) if r.code == 23 else 0
+        if max(r.address + r.count, written_end) > len(table):
             # The client does not receive a response to a broadcast.
             return [] if r.unit == BROADCAST else Failure(ILLEGAL_DATA_ADDRESS)
         if r.code in READ_CODES:
+            values = table[r.address : r.address + r.count]
+        elif r.code == 23:
+            table[r.write_address : written_end] = r.values
             values = table[r.address : r.address + r.count]
         elif r.code == 22:
             and_mask, or_mask = r.values
@@ -88,20 +102,32 @@ class Model:
         return values
 
 
-def random_request(rng, broadcast):
-    code = rng.choice(list(LIMITS))
+def random_request(rng, serial):
+    # Diagnostics are defined for a serial line only.
+    code = rng.choice([c for c in (*LIMITS, *OTHER_CODES) if c != 8 or serial])
+    if code == 8:
+        return Request(code, UNIT, 0, 1, [rng.randint(0, 65535)])
+    if code == 43:
+        return Request(code, UNIT, rng.choice(list(OBJECTS)), 245)
     limit = LIMITS[code]
     # The largest number is frequent, because it leads to the longest frames.
     count = limit if rng.random() < 0.1 else rng.randint(1, limit)
     size = BITS if code in BIT_CODES else REGISTERS
     beyond = rng.random() < 0.05
-    address = rng.randint(size - count + 1, size) if beyond else rng.randint(0, size - count)
-    unit = BROADCAST if broadcast and code not in READ_CODES and rng.random() < 0.05 else UNIT
+    # The server of pymodbus writes before it checks the registers to be read, which is not modelled.
+    read_beyond = beyond and code != 23
+    address = rng.randint(size - count + 1, size) if read_beyond else rng.randint(0, size - count)
+    can_broadcast = serial and code not in READ_CODES and code != 23
+    unit = BROADCAST if can_broadcast and rng.random() < 0.05 else UNIT
     values = []
     if code not in READ_CODES:
-        number = 2 if code == 22 else count
+        number = {22: 2, 23: min(count, 121)}.get(code, count)
         values = [rng.randint(0, 1 if code in BIT_CODES else 65535) for _ in range(number)]
-    return Request(code, unit, address, count, values)
+    write_address = 0
+    if code == 23:
+        last = REGISTERS - len(values)
+        write_address = rng.randint(last + 1, REGISTERS) if beyond else rng.randint(0, last)
+    return Request(code, unit, address, count, values, write_address)
 
 
 class PymodbusClient:
@@ -133,13 +159,32 @@ class PymodbusClient:
                 response = await c.mask_write_register(
                     address=r.address, and_mask=r.values[0], or_mask=r.values[1], **written
                 )
+            case 23:
+                response = await c.readwrite_registers(
+                    read_address=r.address,
+                    read_count=r.count,
+                    write_address=r.write_address,
+                    values=r.values,
+                    **unit,
+                )
+            case 8:
+                response = await c.diag_query_data(r.values[0].to_bytes(2, "big"), **unit)
+            case 43:
+                category = 1 if r.address < 3 else 2 if r.address < 128 else 3
+                response = await c.read_device_information(
+                    read_code=category, object_id=r.address, **unit
+                )
         if r.unit == BROADCAST:
             return []
         if response.isError():
             return Failure(response.exception_code)
         if r.code in (1, 2):
             return [int(bit) for bit in response.bits[: r.count]]
-        return response.registers if r.code in (3, 4) else []
+        if r.code == 8:
+            return [int.from_bytes(response.message, "big")]
+        if r.code == 43:
+            return list(response.information[r.address])
+        return response.registers if r.code in (3, 4, 23) else []
 
 
 class PeerClient:
@@ -147,7 +192,11 @@ class PeerClient:
         self.process = process
 
     async def execute(self, r):
-        values = [r.count] if r.code in READ_CODES else r.values
+        values = r.values
+        if r.code in (*READ_CODES, 43):
+            values = [r.count]
+        elif r.code == 23:
+            values = [r.count, r.write_address, *r.values]
         line = " ".join(map(str, [r.code, r.unit, r.address, *values]))
         self.process.stdin.write(line.encode() + b"\n")
         status, *numbers = (await self.process.stdout.readline()).split()
@@ -202,8 +251,9 @@ async def connect_server(path, kind, model):
             [SimData(0, values=model.input_registers, datatype=DataType.REGISTERS)],
         ),
     )
+    identity = ModbusDeviceIdentification(info=OBJECTS)
     if kind == "tcp":
-        server = ModbusTcpServer(device, address=("127.0.0.1", 0))
+        server = ModbusTcpServer(device, identity=identity, address=("127.0.0.1", 0))
         await server.serve_forever(background=True)
         port = server.transport.sockets[0].getsockname()[1]
         connection = socket.create_connection(("127.0.0.1", port))
@@ -212,7 +262,12 @@ async def connect_server(path, kind, model):
     else:
         line, port = open_line()
         server = ModbusSerialServer(
-            device, framer=FRAMERS[kind], port=port, baudrate=BAUD, broadcast_enable=True
+            device,
+            framer=FRAMERS[kind],
+            identity=identity,
+            port=port,
+            baudrate=BAUD,
+            broadcast_enable=True,
         )
         await server.serve_forever(background=True)
         peer = await start_peer(path, "client", kind, line)
@@ -228,7 +283,7 @@ async def main(path, role, kind):
     rng = random.Random(1)
     counts = {}
     for i in range(REQUESTS):
-        request = random_request(rng, broadcast=kind != "tcp")
+        request = random_request(rng, serial=kind != "tcp")
         expected = model.execute(request)
         result = await client.execute(request)
         if result != expected:
@@ -236,10 +291,8 @@ async def main(path, role, kind):
         name = "broadcast" if request.unit == BROADCAST else type(expected).__name__
         counts[name] = counts.get(name, 0) + 1
     if role == "server":
-        # Function code 23 is not supported.
-        response = await client.client.readwrite_registers(
-            read_address=0, read_count=1, address=0, values=[1], device_id=UNIT
-        )
+        # Function code 7 is not supported.
+        response = await client.client.read_exception_status(device_id=UNIT)
         assert response.exception_code == ILLEGAL_FUNCTION
     peer.kill()
     print(counts)

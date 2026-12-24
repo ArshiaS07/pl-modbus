@@ -11,6 +11,9 @@ static uint16_t           buffer[PL_MODBUS_ASCII_BUFFER_WORDS];
 static pl_modbus_server_t server;
 static tables_t           tables;
 
+static const pl_modbus_object_t *objects;
+static size_t                    object_count;
+
 static void init(const pl_modbus_framing_t *framing, const pl_modbus_server_ops_t *ops)
 {
     memset(&tables, 0, sizeof tables);
@@ -22,6 +25,8 @@ static void init(const pl_modbus_framing_t *framing, const pl_modbus_server_ops_
                                        .unit_id = 17u,
                                        .ops = ops,
                                        .ctx = &tables,
+                                       .objects = objects,
+                                       .object_count = object_count,
                                    });
 }
 
@@ -140,6 +145,165 @@ static void test_missing_functions(void)
     exchange(BYTES(0x16, 0, 0, 0, 0, 0, 0), BYTES(0x96, 0x01));
 }
 
+static pl_modbus_exception_t accept(void *ctx, uint8_t unit_id, uint16_t read_address,
+                                    uint16_t read_count, uint16_t write_address,
+                                    uint16_t write_count, uint16_t *values)
+{
+    (void)ctx;
+    (void)unit_id;
+    (void)read_address;
+    (void)read_count;
+    (void)write_address;
+    (void)write_count;
+    (void)values;
+    return PL_MODBUS_EXCEPTION_NONE;
+}
+
+static void test_read_write_registers(void)
+{
+    init(&pl_modbus_tcp, &table_ops);
+    /* 03: size, counts, byte count */
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0, 0, 0, 0), BYTES(0x97, 0x03));
+    exchange(BYTES(0x17, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 9), BYTES(0x97, 0x03));
+    exchange(BYTES(0x17, 0, 0, 0, 126, 0, 0, 0, 1, 2, 0, 9), BYTES(0x97, 0x03));
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0, 0, 0, 0, 0), BYTES(0x97, 0x03));
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0, 0, 0, 122, 244), BYTES(0x97, 0x03));
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 9), BYTES(0x97, 0x03));
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0), BYTES(0x97, 0x03));
+    /* 03 has precedence over 02 */
+    exchange(BYTES(0x17, 0xFF, 0xFF, 0, 2, 0, 0, 0, 0, 0), BYTES(0x97, 0x03));
+    /* 02: end of the address space, then of the table. Nothing is written. */
+    exchange(BYTES(0x17, 0xFF, 0xFF, 0, 2, 0, 0, 0, 1, 2, 0, 9), BYTES(0x97, 0x02));
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0xFF, 0xFF, 0, 2, 4, 0, 9, 0, 9), BYTES(0x97, 0x02));
+    exchange(BYTES(0x17, 0, 200, 0, 1, 0, 0, 0, 1, 2, 0, 9), BYTES(0x97, 0x02));
+    PL_CHECK_EQ(tables.holding[0], 0u);
+    /* Written before read, and more registers read than written */
+    exchange(BYTES(0x17, 0, 0, 0, 3, 0, 1, 0, 1, 2, 0x12, 0x34),
+             BYTES(0x17, 6, 0, 0, 0x12, 0x34, 0, 0));
+
+    init(&pl_modbus_tcp, &(const pl_modbus_server_ops_t){.read_coils = NULL});
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 9), BYTES(0x97, 0x01));
+
+    /* Beyond the address space: not passed to the function */
+    init(&pl_modbus_tcp, &(const pl_modbus_server_ops_t){.read_write_multiple_registers = accept});
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 9), BYTES(0x17, 2, 0, 9));
+    exchange(BYTES(0x17, 0xFF, 0xFF, 0, 2, 0, 0, 0, 1, 2, 0, 9), BYTES(0x97, 0x02));
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0xFF, 0xFF, 0, 2, 4, 0, 9, 0, 9), BYTES(0x97, 0x02));
+}
+
+/* Reverses the data and adds the function code. FF is refused. */
+static pl_modbus_exception_t reverse(void *ctx, uint8_t unit_id, uint8_t function, uint8_t *data,
+                                     size_t *len)
+{
+    tables_t *custom = ctx;
+
+    custom->unit_id = unit_id;
+    ++custom->holding[0];
+    if (*len != 0u && data[0] == 0xFFu) {
+        return PL_MODBUS_EXCEPTION_SERVER_DEVICE_BUSY;
+    }
+    for (size_t i = 0; i < *len / 2u; ++i) {
+        const uint8_t last = data[*len - 1u - i];
+
+        data[*len - 1u - i] = data[i];
+        data[i] = last;
+    }
+    if (*len < PL_MODBUS_DATA_MAX) {
+        data[(*len)++] = function;
+    }
+    return PL_MODBUS_EXCEPTION_NONE;
+}
+
+static const pl_modbus_server_ops_t reverse_ops = {.custom_function = reverse};
+
+static void test_custom_function(void)
+{
+    init(&pl_modbus_tcp, &reverse_ops);
+    exchange(BYTES(0x41, 1, 2, 3), BYTES(0x41, 3, 2, 1, 0x41));
+    exchange(BYTES(0x07), BYTES(0x07, 0x07));
+    exchange(BYTES(0x41, 0xFF), BYTES(0xC1, 0x06));
+    /* 08 on TCP, 2B without a device identification */
+    exchange(BYTES(0x08, 0, 0, 1, 2), BYTES(0x08, 2, 1, 0, 0, 0x08));
+    exchange(BYTES(0x2B, 0x0E, 1, 0), BYTES(0x2B, 0, 1, 0x0E, 0x2B));
+    exchange(BYTES(0x2B), BYTES(0x2B, 0x2B));
+    /* Standard function codes are not passed to the function. */
+    PL_CHECK_EQ(tables.holding[0], 6u);
+    exchange(BYTES(0x03, 0, 0, 0, 1), BYTES(0x83, 0x01));
+    exchange(BYTES(0x17, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 9), BYTES(0x97, 0x01));
+    PL_CHECK_EQ(tables.holding[0], 6u);
+}
+
+/* Requests the basic objects. Returns the size of the response. */
+static size_t identify(uint8_t *pdu)
+{
+    static const uint8_t request[] = {0, 0, 0, 0, 0, 5, 0xFF, 0x2B, 0x0E, 1, 0};
+    uint8_t              frame[260] = {0};
+
+    PL_CHECK_EQ(feed_server(&server, request, sizeof request, 100u), sizeof request);
+    pl_modbus_server_poll(&server, 0u);
+
+    const size_t len = drain_server(&server, frame, sizeof frame);
+
+    memcpy(pdu, frame + 7u, 253u);
+    return len - 7u;
+}
+
+static void test_device_identification(void)
+{
+    static char                     longest[PL_MODBUS_OBJECT_LENGTH_MAX + 1u];
+    static const pl_modbus_object_t all[] = {
+        {0x00, "V"}, {0x01, longest}, {0x02, "1"}, {0x05, "M"}, {0x80, "P"},
+    };
+    uint8_t second[7u + 2u + PL_MODBUS_OBJECT_LENGTH_MAX] = {
+        0x2B, 0x0E, 1, 0x83, 0xFF, 2, 1, 1, PL_MODBUS_OBJECT_LENGTH_MAX};
+
+    memset(longest, 'x', sizeof longest - 1u);
+    memset(second + 9u, 'x', PL_MODBUS_OBJECT_LENGTH_MAX);
+
+    /* Conformity levels */
+    objects = all;
+    object_count = 3u;
+    init(&pl_modbus_tcp, &reverse_ops);
+    exchange(BYTES(0x2B, 0x0E, 4, 2), BYTES(0x2B, 0x0E, 4, 0x81, 0, 0, 1, 2, 1, '1'));
+    object_count = 4u;
+    init(&pl_modbus_tcp, &reverse_ops);
+    exchange(BYTES(0x2B, 0x0E, 4, 2), BYTES(0x2B, 0x0E, 4, 0x82, 0, 0, 1, 2, 1, '1'));
+    object_count = 5u;
+    init(&pl_modbus_tcp, &reverse_ops);
+    exchange(BYTES(0x2B, 0x0E, 4, 0x80), BYTES(0x2B, 0x0E, 4, 0x83, 0, 0, 1, 0x80, 1, 'P'));
+
+    /* The longest object fills a response. */
+    exchange(BYTES(0x2B, 0x0E, 1, 0), BYTES(0x2B, 0x0E, 1, 0x83, 0xFF, 1, 1, 0, 1, 'V'));
+    exchange(BYTES(0x2B, 0x0E, 1, 1), second, sizeof second);
+    exchange(BYTES(0x2B, 0x0E, 1, 2), BYTES(0x2B, 0x0E, 1, 0x83, 0, 0, 1, 2, 1, '1'));
+    /* Categories: up to their last object, which may be above the requested one */
+    exchange(BYTES(0x2B, 0x0E, 2, 2), BYTES(0x2B, 0x0E, 2, 0x83, 0, 0, 2, 2, 1, '1', 5, 1, 'M'));
+    exchange(BYTES(0x2B, 0x0E, 3, 5), BYTES(0x2B, 0x0E, 3, 0x83, 0, 0, 2, 5, 1, 'M', 0x80, 1, 'P'));
+    /* Unknown object, or one of another category: from the start */
+    exchange(BYTES(0x2B, 0x0E, 3, 3), BYTES(0x2B, 0x0E, 3, 0x83, 0xFF, 1, 1, 0, 1, 'V'));
+    exchange(BYTES(0x2B, 0x0E, 1, 5), BYTES(0x2B, 0x0E, 1, 0x83, 0xFF, 1, 1, 0, 1, 'V'));
+    exchange(BYTES(0x2B, 0x0E, 2, 0x80), BYTES(0x2B, 0x0E, 2, 0x83, 0xFF, 1, 1, 0, 1, 'V'));
+    /* Exceptions */
+    exchange(BYTES(0x2B, 0x0E, 4, 3), BYTES(0xAB, 0x02));
+    exchange(BYTES(0x2B, 0x0E, 0, 0), BYTES(0xAB, 0x03));
+    exchange(BYTES(0x2B, 0x0E, 5, 0), BYTES(0xAB, 0x03));
+    exchange(BYTES(0x2B, 0x0E, 1), BYTES(0xAB, 0x03));
+    exchange(BYTES(0x2B, 0x0E, 1, 0, 0), BYTES(0xAB, 0x03));
+    /* Another type is passed to the application. */
+    exchange(BYTES(0x2B, 0x0D, 1), BYTES(0x2B, 1, 0x0D, 0x2B));
+
+    /* Two objects fill a response exactly, or exceed it by one byte. */
+    longest[241] = '\0';
+    PL_CHECK_EQ(identify(second), 253u);
+    PL_CHECK_EQ(second[6], 2u);
+    longest[241] = 'x';
+    longest[242] = '\0';
+    PL_CHECK_EQ(identify(second), 10u);
+    PL_CHECK_EQ(second[6], 1u);
+    objects = NULL;
+    object_count = 0u;
+}
+
 /* Stores the bits as they are passed. */
 static pl_modbus_exception_t record_coils(void *ctx, uint8_t unit_id, uint16_t address,
                                           uint16_t count, const uint8_t *bits)
@@ -233,6 +397,48 @@ static void test_ascii(void)
     PL_CHECK_EQ(stats.exceptions, 3u);
 }
 
+static void test_diagnostics(void)
+{
+    init(&pl_modbus_ascii, &reverse_ops);
+    /* 2 messages with an exception, a broadcast, a frame for another server, 1 damaged */
+    exchange_ascii(":1141FFAF\r\n", ":11C10628\r\n");
+    exchange_ascii(":110300010001EA\r\n", ":1183016B\r\n");
+    exchange_ascii(":0041BF\r\n", "");
+    PL_CHECK_EQ(tables.unit_id, PL_MODBUS_BROADCAST);
+    exchange_ascii(":120300010001E9\r\n", "");
+    exchange_ascii(":110300010001EB\r\n", "");
+    exchange_ascii(":1108000B0000DC\r\n", ":1108000B0005D7\r\n");
+    exchange_ascii(":1108000C0000DB\r\n", ":1108000C0001DA\r\n");
+    exchange_ascii(":1108000D0000DA\r\n", ":1108000D0002D8\r\n");
+    exchange_ascii(":1108000E0000D9\r\n", ":1108000E0007D2\r\n");
+    exchange_ascii(":1108000F0000D8\r\n", ":1108000F0001D7\r\n");
+
+    server.messages = 0x1FFFFu; /* counted modulo 2^16 */
+    exchange_ascii(":1108000E0000D9\r\n", ":1108000E0000D9\r\n");
+    /* Clear counters: the request itself is not counted either. */
+    exchange_ascii(":1108000A0000DD\r\n", ":1108000A0000DD\r\n");
+
+    pl_modbus_server_stats_t stats;
+
+    pl_modbus_server_stats(&server, &stats);
+    PL_CHECK_EQ(stats.bus_messages, 0u);
+    PL_CHECK_EQ(stats.bus_errors, 0u);
+    PL_CHECK_EQ(stats.messages, 0u);
+    PL_CHECK_EQ(stats.no_responses, 0u);
+    PL_CHECK_EQ(stats.exceptions, 0u);
+
+    /* 03: no sub-function, no data, half a field, data other than 0 */
+    exchange_ascii(":110800E7\r\n", ":11880364\r\n");
+    exchange_ascii(":11080000E7\r\n", ":11880364\r\n");
+    exchange_ascii(":1108000001E6\r\n", ":11880364\r\n");
+    exchange_ascii(":11080000010203E1\r\n", ":11880364\r\n");
+    exchange_ascii(":1108000A0001DC\r\n", ":11880364\r\n");
+    exchange_ascii(":1108000B000000DC\r\n", ":11880364\r\n");
+    /* Other sub-functions */
+    exchange_ascii(":110800090000DE\r\n", ":11080000090008D6\r\n");
+    exchange_ascii(":110800100000D7\r\n", ":11080000100008CF\r\n");
+}
+
 /* The largest frame has 513 characters. A longer one is discarded within the buffer. */
 static void test_ascii_size(void)
 {
@@ -321,6 +527,10 @@ int main(void)
     test_exceptions();
     test_counters_during_request();
     test_missing_functions();
+    test_read_write_registers();
+    test_custom_function();
+    test_device_identification();
+    test_diagnostics();
     test_unused_bits();
     test_ascii();
     test_ascii_size();
