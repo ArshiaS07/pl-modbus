@@ -53,3 +53,19 @@ function(pl_modbus_add_assert_test name)
                              PASS_REGULAR_EXPRESSION "Assertion .* failed")
     endforeach()
 endfunction()
+
+# pl_modbus_embed(<target> <file>)
+#
+# Makes a text file available to a test as <stem>.inc, a list of bytes, so that the test does not
+# require a file system.
+function(pl_modbus_embed target file)
+    cmake_path(GET file STEM stem)
+    file(READ ${file} bytes HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
+    string(REGEX REPLACE "((0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,))" "\\1\n"
+           bytes "${bytes}")
+    file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/vectors/${stem}.inc CONTENT "${bytes}\n"
+         @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${file})
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/vectors)
+endfunction()

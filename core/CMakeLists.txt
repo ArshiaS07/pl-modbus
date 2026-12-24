@@ -20,6 +20,10 @@ if(PL_MODBUS_BUILD_TESTS)
     pl_modbus_add_test(test_pl_modbus_client LIBRARIES pl::modbus)
     pl_modbus_add_test(test_pl_modbus_rtu LIBRARIES pl::modbus pl::crc)
     pl_modbus_add_test(test_pl_modbus_loopback LIBRARIES pl::modbus)
+    pl_modbus_add_test(test_pl_modbus_exchanges LIBRARIES pl::modbus pl::byteorder)
+    pl_modbus_embed(test_pl_modbus_exchanges ${PROJECT_SOURCE_DIR}/vectors/exchanges.txt)
+    pl_modbus_add_test(test_pl_modbus_streams LIBRARIES pl::modbus)
+    pl_modbus_embed(test_pl_modbus_streams ${PROJECT_SOURCE_DIR}/vectors/streams.txt)
     pl_modbus_add_assert_test(test_pl_modbus_asserts LIBRARIES pl::modbus
         CASES buffer_too_small server_unit_0 server_unit_248 commit_too_long consume_too_long
               read_count_0 read_count_126 read_broadcast write_count_124)

@@ -1,6 +1,6 @@
 /**
  * @file  test_pl_modbus_server.c
- * @brief Server: examples and exceptions of the application protocol, broadcast, unit_id, counters.
+ * @brief Server: exceptions of the application protocol, broadcast, unit_id, counters.
  *
  * TCP frames are used where only the protocol data unit matters.
  */
@@ -43,51 +43,6 @@ static void exchange(const uint8_t *request, size_t request_len, const uint8_t *
 
 #define BYTES(...) (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__})
 
-/* AP 6.1 to 6.6, 6.11, 6.12 and 6.16. The address of the discrete inputs is reduced. */
-static void test_examples(void)
-{
-    init(&pl_modbus_tcp, &table_ops);
-
-    (void)copy_bits(tables.coils, 0x13u, (const uint8_t[]){0xCDu, 0x6Bu, 0xFDu}, 0u, 0x13u, 24u);
-    exchange(BYTES(0x01, 0x00, 0x13, 0x00, 0x13), BYTES(0x01, 0x03, 0xCD, 0x6B, 0x05));
-
-    (void)copy_bits(tables.inputs, 0xA4u, (const uint8_t[]){0xACu, 0xDBu, 0xF5u}, 0u, 0xA4u, 24u);
-    exchange(BYTES(0x02, 0x00, 0xA4, 0x00, 0x16), BYTES(0x02, 0x03, 0xAC, 0xDB, 0x35));
-
-    tables.holding[0x6Bu] = 0x022Bu;
-    tables.holding[0x6Du] = 0x0064u;
-    exchange(BYTES(0x03, 0x00, 0x6B, 0x00, 0x03),
-             BYTES(0x03, 0x06, 0x02, 0x2B, 0x00, 0x00, 0x00, 0x64));
-
-    tables.input_registers[8] = 0x000Au;
-    exchange(BYTES(0x04, 0x00, 0x08, 0x00, 0x01), BYTES(0x04, 0x02, 0x00, 0x0A));
-
-    exchange(BYTES(0x05, 0x00, 0xAC, 0xFF, 0x00), BYTES(0x05, 0x00, 0xAC, 0xFF, 0x00));
-    PL_CHECK(pl_modbus_bit_get(tables.coils, 0xACu));
-    exchange(BYTES(0x05, 0x00, 0xAC, 0x00, 0x00), BYTES(0x05, 0x00, 0xAC, 0x00, 0x00));
-    PL_CHECK(!pl_modbus_bit_get(tables.coils, 0xACu));
-
-    exchange(BYTES(0x06, 0x00, 0x01, 0x00, 0x03), BYTES(0x06, 0x00, 0x01, 0x00, 0x03));
-    PL_CHECK_EQ(tables.holding[1], 3u);
-
-    memset(tables.coils, 0, sizeof tables.coils);
-    exchange(BYTES(0x0F, 0x00, 0x13, 0x00, 0x0A, 0x02, 0xCD, 0x01),
-             BYTES(0x0F, 0x00, 0x13, 0x00, 0x0A));
-    PL_CHECK_EQ(tables.coils[2], 0x68u);
-    PL_CHECK_EQ(tables.coils[3], 0x0Eu);
-
-    exchange(BYTES(0x10, 0x00, 0x01, 0x00, 0x02, 0x04, 0x00, 0x0A, 0x01, 0x02),
-             BYTES(0x10, 0x00, 0x01, 0x00, 0x02));
-    PL_CHECK_EQ(tables.holding[1], 0x000Au);
-    PL_CHECK_EQ(tables.holding[2], 0x0102u);
-
-    tables.holding[4] = 0x0012u;
-    exchange(BYTES(0x16, 0x00, 0x04, 0x00, 0xF2, 0x00, 0x25),
-             BYTES(0x16, 0x00, 0x04, 0x00, 0xF2, 0x00, 0x25));
-    PL_CHECK_EQ(tables.holding[4], 0x0017u);
-    PL_CHECK_EQ(tables.unit_id, PL_MODBUS_TCP_UNIT_ID);
-}
-
 static void test_exceptions(void)
 {
     init(&pl_modbus_tcp, &table_ops);
@@ -115,6 +70,7 @@ static void test_exceptions(void)
     exchange(BYTES(0x03, 0xFF, 0xFF, 0x00, 0x02), BYTES(0x83, 0x02));
     exchange(BYTES(0x03, 0x00, 0xC7, 0x00, 0x02), BYTES(0x83, 0x02));
     exchange(BYTES(0x16, 0x00, 0xC8, 0, 0, 0, 0), BYTES(0x96, 0x02));
+    PL_CHECK_EQ(tables.unit_id, PL_MODBUS_TCP_UNIT_ID);
 
     pl_modbus_server_stats_t stats;
 
@@ -362,7 +318,6 @@ static void test_tcp_pipeline(void)
 
 int main(void)
 {
-    test_examples();
     test_exceptions();
     test_counters_during_request();
     test_missing_functions();

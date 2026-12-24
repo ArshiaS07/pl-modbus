@@ -1,0 +1,57 @@
+# Received bytes and the behaviour of a server.
+#
+#   <name> <format> <messages> <bus_messages> <bus_errors> <response> <bytes> ...
+#
+# The unit is 17 (hexadecimal 11), holding register 1 contains ABCD, all others 0. The three decimal
+# numbers are the counters at the end. The response contains all transmitted bytes, "-" for none and
+# "fault" if the connection has to be closed. "-" between or after bytes is a silence on the line. RTU
+# and TCP are hexadecimal, ASCII is text with \r and \n.
+#
+# RTU
+request rtu 1 1 0 110302ABCDC722 110300010001D75A
+requests rtu 2 2 0 110302ABCDC722110302ABCDC722 110300010001D75A - 110300010001D75A
+broadcast rtu 1 1 0 - 0006000200076819
+specification_crc rtu 0 1 0 - 02074112
+other_server rtu 1 3 0 110302ABCDC722 120300010001D769 - 120302ABCD8322 - 110300010001D75A
+other_server_no_pause rtu 1 3 0 110302ABCDC722 120300010001D769120302ABCD8322110300010001D75A
+unknown_function rtu 1 1 0 11C101B195 114101020304051BAB
+inverted_bit_data rtu 1 1 1 110302ABCDC722 110300010101D75A - 110300010001D75A
+inverted_bit_unit rtu 1 1 1 110302ABCDC722 100300010001D75A - 110300010001D75A
+inverted_bit_function rtu 1 1 1 110302ABCDC722 110200010001D75A - 110300010001D75A
+inverted_bit_crc rtu 1 1 1 110302ABCDC722 110300010001D75B - 110300010001D75A
+missing_first_byte rtu 1 1 1 110302ABCDC722 0300010001D75A - 110300010001D75A
+missing_last_byte rtu 1 1 1 110302ABCDC722 110300010001D7 - 110300010001D75A
+single_byte rtu 1 1 1 110302ABCDC722 00 - 110300010001D75A
+byte_before_request rtu 1 1 1 110302ABCDC722 00110300010001D75A - 110300010001D75A
+byte_count_exceeds_frame rtu 1 1 1 110302ABCDC722 111000010002FF000A0102 - 110300010001D75A
+damaged_no_pause rtu 1 1 1 110302ABCDC722 110300010001D75B110300010001D75A - 110300010001D75A
+#
+# ASCII. Characters outside a frame are ignored, consecutive ones count as one error.
+request ascii 1 1 0 :110302ABCD72\r\n :110300010001EA\r\n
+requests ascii 2 2 0 :110302ABCD72\r\n:110302ABCD72\r\n :110300010001EA\r\n - :110300010001EA\r\n
+broadcast ascii 1 1 0 - :000600020007F1\r\n
+broadcast_read ascii 1 1 0 - :000300010001FB\r\n
+other_server ascii 0 1 0 - :120300010001E9\r\n
+lower_case ascii 0 0 1 - :110300010001ea\r\n
+wrong_lrc ascii 0 0 1 - :110300010001EB\r\n
+odd_number_of_digits ascii 0 0 1 - :11030001001EA\r\n
+additional_digit ascii 0 0 1 - :110300010001EA0\r\n
+not_hexadecimal ascii 0 0 1 - :11030001000GEC\r\n
+missing_cr ascii 0 0 1 - :110300010001EA\n
+missing_lf ascii 1 1 1 :110302ABCD72\r\n :110300010001EA\r:110300010001EA\r\n
+missing_colon ascii 1 1 1 :110302ABCD72\r\n 110300010001EA\r\n:110300010001EA\r\n
+restart_in_frame ascii 1 1 1 :110302ABCD72\r\n :1103:110300010001EA\r\n
+two_colons ascii 1 1 1 :110302ABCD72\r\n ::110300010001EA\r\n
+characters_before_frame ascii 1 1 1 :110302ABCD72\r\n \r\nxyz:110300010001EA\r\n
+too_short ascii 0 0 2 - :\r\n:00\r\n
+shortest_frame ascii 1 1 0 :11870167\r\n :1107E8\r\n
+incomplete ascii 1 1 1 :110302ABCD72\r\n :1103 - :110300010001EA\r\n
+#
+# TCP. After a fault, the connection is closed; the streams end there.
+request tcp 1 1 0 000100000005FF0302ABCD 000100000006FF0300010001
+requests_together tcp 2 2 0 000100000005FF0302ABCD000200000005FF0302ABCD 000100000006FF0300010001000200000006FF0300010001
+specification_header tcp 1 1 0 150100000005FF03020000 150100000006FF0300040001
+protocol_identifier tcp 0 0 1 fault 000100010006FF0300010001
+length_1 tcp 0 0 1 fault 000100000001FF
+length_255 tcp 0 0 1 fault 0001000000FFFF
+incomplete tcp 0 0 1 fault 000100000006FF03000100 -
