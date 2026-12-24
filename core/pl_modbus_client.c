@@ -194,9 +194,12 @@ static void skip_other(pl_modbus_client_t *client)
 
     const uint8_t function = pl_modbus_channel_pdu(ch)[0] & (uint8_t)~EXCEPTION_FLAG;
 
-    if (!client->active || is_broadcast(client) || ch->unit_id != client->unit_id ||
-        function != client->echo[0] ||
-        (!ch->framing->serial && ch->transaction != client->transaction)) {
+    /* On a connection, the transaction identifier is sufficient, and the unit of a server that is
+     * addressed by its IP address is not significant (TCP 4.4.1.3). */
+    const bool matches = ch->framing->serial ? ch->unit_id == client->unit_id
+                                             : ch->transaction == client->transaction;
+
+    if (!client->active || is_broadcast(client) || !matches || function != client->echo[0]) {
         ++client->unexpected;
         pl_modbus_channel_receive(ch);
     }

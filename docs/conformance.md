@@ -81,6 +81,7 @@ configurable parity and ASCII for the regular class.
 | Transaction identifier returned by the server | TCP 3.1.3 | yes |
 | Transaction identifier checked by the client | TCP 4.4.1.3 | yes |
 | Unit identifier returned by the server | TCP 4.4.2.5 | yes, any value is accepted |
+| Unit identifier of a response not significant | TCP 4.4.1.3 | yes, ignored by the client |
 | Number of client transactions | TCP 4.4.1.2 | 1 per client |
 | Number of server transactions | TCP 4.4.2.1 | 1 per server |
 | Port 502, connections, access control, `TCP_NODELAY` | TCP 4.2, 4.3 | outside the library |
@@ -91,10 +92,6 @@ returned.
 
 ### Deviations
 
-- **Unit identifier of a response.** The client requires the unit identifier of
-  the request. If a server is addressed directly, a client should ignore this
-  field (TCP 4.4.1.3). The response of a server that returns another value leads
-  to a timeout and is counted as `unexpected`.
 - **Protocol identifier.** A frame with a protocol identifier other than 0
   should be discarded (TCP 4.4.2.2). Here it is a fault, and the connection has
   to be closed: such a header usually indicates that the start of the frame was

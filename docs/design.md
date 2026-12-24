@@ -175,9 +175,10 @@ unknown. The library reports a fault, and the application closes the connection.
   require several clients, each with its own connection.
 - Requests are not repeated automatically. After a timeout, the application does
   not know whether a write request was executed.
-- A response is accepted if the unit identifier and the function code match the
-  request, with TCP also the transaction identifier. Other responses are counted
-  as `unexpected`, and the response time continues.
+- A response is accepted if the function code and the unit identifier match the
+  request, with TCP the transaction identifier instead of the unit identifier
+  (TCP 4.4.1.3). Other responses are counted as `unexpected`, and the response
+  time continues.
 - RTU and ASCII have no transaction identifier. If a response arrives after its
   timeout, during the next request, it is accepted if unit identifier, function
   code and size match. The data then belongs to the previous request. The

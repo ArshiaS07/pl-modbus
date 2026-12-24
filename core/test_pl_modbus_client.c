@@ -231,6 +231,14 @@ static void test_tcp(void)
     PL_CHECK_EQ(poll_after(0u), PL_MODBUS_OK);
     PL_CHECK_EQ(values[0], 0x1234u);
 
+    /* The unit identifier of a response is not significant. */
+    response[1] = start_tcp();
+    response[6] = 1u;
+    response[10] = 0x35u;
+    PL_CHECK_EQ(feed_client(&client, response, sizeof response, 100u), sizeof response);
+    PL_CHECK_EQ(poll_after(0u), PL_MODBUS_OK);
+    PL_CHECK_EQ(values[0], 0x1235u);
+
     /* No request can be started before the end of a late response. */
     PL_CHECK_EQ(feed_client(&client, response, 9u, 100u), 9u);
     PL_CHECK(!pl_modbus_client_write_single_coil(&client, PL_MODBUS_TCP_UNIT_ID, 1u, true));
